@@ -18,6 +18,7 @@ import {
   formatIndonesianDate,
   generateEntryId,
 } from "./library.js";
+import { buildPdfFilename, downloadHtmlAsPdf } from "./pdf-export.js";
 
 // Only attempt local FastAPI backend when running on loopback (127.0.0.1 / localhost)
 const IS_LOCALHOST =
@@ -86,6 +87,7 @@ const els = {
   analyzeBtn: document.getElementById("analyze-btn"),
   loadSampleBtn: document.getElementById("load-sample-btn"),
   openSaveDialogBtn: document.getElementById("open-save-dialog-btn"),
+  exportPdfBtn: document.getElementById("export-pdf-btn"),
   copySheetBtn: document.getElementById("copy-sheet-btn"),
   printSheetBtn: document.getElementById("print-sheet-btn"),
   noticesStack: document.getElementById("notices-stack"),
@@ -168,6 +170,7 @@ const els = {
   savedSearchInput: document.getElementById("saved-search-input"),
   savedEventFilter: document.getElementById("saved-event-filter"),
   savedTabNewBtn: document.getElementById("saved-tab-new-btn"),
+  exportSetlistPdfBtn: document.getElementById("export-setlist-pdf-btn"),
   exportLibraryBtn: document.getElementById("export-library-btn"),
   importLibraryBtn: document.getElementById("import-library-btn"),
   importLibraryFile: document.getElementById("import-library-file"),
@@ -1160,6 +1163,7 @@ function loadSession(sessionData, options = {}) {
   els.transposeResetBtn.disabled = false;
   els.targetKeySelect.disabled = false;
   els.openSaveDialogBtn.disabled = false;
+  els.exportPdfBtn.disabled = false;
   els.copySheetBtn.disabled = false;
   els.printSheetBtn.disabled = false;
 
@@ -2008,11 +2012,46 @@ function buildPlainTextSheet() {
   return lines.join("\n");
 }
 
-function buildPrintSheet() {
-  if (!state.session) return;
-  const { video, analysis, arrangement } = state.session;
-  const activeKey = getActiveKey();
-  const modeLabel = state.chordMode === "reharm" ? "Versi Reharmonisasi" : "Versi Asli";
+function renderChordProHtmlString(rawText, semitones, targetKey) {
+  if (!rawText || !rawText.trim()) return "";
+  const lines = parseChordProLines(rawText, semitones, { targetKey });
+  return lines
+    .map((line) => {
+      if (line.type === "empty") return `<div class="cp-empty-line"></div>`;
+      if (line.type === "section" || line.type === "directive") {
+        return `<div class="cp-section-heading">${escapeHtml(line.text)}</div>`;
+      }
+      if (line.type === "notangka") {
+        return `<div class="cp-notangka-row"><span class="na-line">${renderNotAngkaHtml(line.text)}</span></div>`;
+      }
+      const pairs = (line.segments || [])
+        .map(
+          (seg) => `
+          <span class="cp-pair">
+            <span class="cp-chord">${escapeHtml(seg.chord || " ")}</span>
+            <span class="cp-lyric">${escapeHtml(seg.lyric || " ")}</span>
+          </span>`
+        )
+        .join("");
+      return `<div class="cp-line">${pairs}</div>`;
+    })
+    .join("");
+}
+
+function buildSongSheetHtml({
+  session,
+  semitones,
+  activeKey,
+  chordMode,
+  chordProText,
+  savedMeta,
+}) {
+  const { video, analysis, arrangement } = session;
+  const sourceKey =
+    arrangement?.cleaned_key || analysis?.detected_key || "C major";
+  const txC = (c) => transposeChord(c, semitones, { targetKey: activeKey });
+  const txP = (t) => transposeProgressionText(t, semitones, { targetKey: activeKey });
+  const modeLabel = chordMode === "reharm" ? "Versi Reharmonisasi" : "Versi Asli";
   const sections = arrangement?.sections || [];
   const roadmap = sections.map((s) => `${s.name} (${s.repeat || 1}x)`).join(" → ");
 
@@ -2020,10 +2059,10 @@ function buildPrintSheet() {
     .map((sec) => {
       const barsHtml = (sec.bars || [])
         .map((b) => {
-          const chosen = state.chordMode === "reharm" && b.reharm_chord ? b.reharm_chord : b.chord;
+          const chosen = chordMode === "reharm" && b.reharm_chord ? b.reharm_chord : b.chord;
           return `
             <div class="print-bar">
-              <div class="print-bar-chord">${escapeHtml(txChord(chosen))}</div>
+              <div class="print-bar-chord">${escapeHtml(txC(chosen))}</div>
               ${b.not_angka ? `<div class="na-line-inline">${renderNotAngkaHtml(b.not_angka)}</div>` : ""}
               ${b.note ? `<div class="print-bar-note">${escapeHtml(b.note)}</div>` : ""}
             </div>`;
@@ -2040,13 +2079,13 @@ function buildPrintSheet() {
   const sug = arrangement?.arrangement_suggestions || {};
   const tips = [
     ...(sug.passing_chords || []).map(
-      (p) => `Passing (${p.location}): ${txProg(p.suggested_passing)} — ${p.explanation}`
+      (p) => `Passing (${p.location}): ${txP(p.suggested_passing)} — ${p.explanation}`
     ),
     ...(sug.voicing_substitutions || []).map(
-      (v) => `Voicing (${txChord(v.original)} → ${txChord(v.suggested)}): ${txProg(v.keyboard_voicing)}`
+      (v) => `Voicing (${txC(v.original)} → ${txC(v.suggested)}): ${txP(v.keyboard_voicing)}`
     ),
     ...(sug.modulation_options || []).map(
-      (m) => `Overtone (${transposeKey(activeKey, Number(m.semitone_shift) || 0)}): ${txProg(m.pivot_progression)}`
+      (m) => `Overtone (${transposeKey(activeKey, Number(m.semitone_shift) || 0)}): ${txP(m.pivot_progression)}`
     ),
   ];
 
@@ -2057,23 +2096,24 @@ function buildPrintSheet() {
       </div>`
     : "";
 
-  const chordProHtml = (els.chordproTextarea.value || "").trim()
+  const renderedLyrics = renderChordProHtmlString(chordProText || "", semitones, activeKey);
+  const chordProHtml = renderedLyrics
     ? `<div class="print-section">
         <h2>Lirik, Chord &amp; Not Angka (Do = ${escapeHtml(activeKey)})</h2>
-        <div>${els.chordproPreview.innerHTML}</div>
+        <div>${renderedLyrics}</div>
       </div>`
     : "";
 
-  const eventMetaHtml = state.activeSavedEntry
-    ? `<div class="print-meta">Acara: ${escapeHtml(state.activeSavedEntry.eventName)} · ${escapeHtml(formatIndonesianDate(state.activeSavedEntry.eventDate))}${state.activeSavedEntry.setlistNote ? ` · ${escapeHtml(state.activeSavedEntry.setlistNote)}` : ""}</div>`
+  const eventMetaHtml = savedMeta
+    ? `<div class="print-meta">Acara: ${escapeHtml(savedMeta.eventName)} · ${escapeHtml(formatIndonesianDate(savedMeta.eventDate))}${savedMeta.setlistNote ? ` · ${escapeHtml(savedMeta.setlistNote)}` : ""}</div>`
     : "";
 
-  els.printSheet.innerHTML = `
+  return `
     <div class="print-header">
       <h1 class="print-title">${escapeHtml(video.title || video.video_id)}</h1>
       ${eventMetaHtml}
       <div class="print-meta">
-        Do = ${escapeHtml(activeKey)} (Asli: ${escapeHtml(getSourceKey())}) ·
+        Do = ${escapeHtml(activeKey)} (Asli: ${escapeHtml(sourceKey)}) ·
         Tempo: ${Math.round(analysis.bpm)} BPM ·
         Birama: ${escapeHtml(analysis.time_signature)} ·
         ${escapeHtml(modeLabel)}
@@ -2084,6 +2124,99 @@ function buildPrintSheet() {
     ${chordProHtml}
     ${tipsHtml}
   `;
+}
+
+function buildPrintSheet() {
+  if (!state.session) return;
+  els.printSheet.innerHTML = buildSongSheetHtml({
+    session: state.session,
+    semitones: state.semitones,
+    activeKey: getActiveKey(),
+    chordMode: state.chordMode,
+    chordProText: els.chordproTextarea.value || "",
+    savedMeta: state.activeSavedEntry,
+  });
+}
+
+async function handleExportCurrentPdf() {
+  if (!state.session) return;
+  const prevText = els.exportPdfBtn.textContent;
+  els.exportPdfBtn.disabled = true;
+  els.exportPdfBtn.textContent = "Membuat PDF...";
+
+  try {
+    const html = buildSongSheetHtml({
+      session: state.session,
+      semitones: state.semitones,
+      activeKey: getActiveKey(),
+      chordMode: state.chordMode,
+      chordProText: els.chordproTextarea.value || "",
+      savedMeta: state.activeSavedEntry,
+    });
+    const filename = buildPdfFilename({
+      eventName: state.activeSavedEntry?.eventName,
+      eventDate: state.activeSavedEntry?.eventDate,
+      songTitle: state.session.video?.title || state.session.video?.video_id,
+      activeKey: getActiveKey(),
+    });
+    await downloadHtmlAsPdf(html, filename);
+    showToast(`File PDF diunduh: ${filename}`);
+  } catch (err) {
+    showToast(`Export PDF langsung gagal (${err.message}). Membuka dialog Cetak / Simpan PDF.`);
+    buildPrintSheet();
+    window.print();
+  } finally {
+    els.exportPdfBtn.disabled = false;
+    els.exportPdfBtn.textContent = prevText;
+  }
+}
+
+async function handleExportSetlistPdf() {
+  const filtered = filterSavedEntries(state.savedLibrary, {
+    query: els.savedSearchInput?.value || "",
+    eventName: els.savedEventFilter?.value || "",
+  });
+  if (!filtered.length) {
+    showToast("Belum ada lagu di daftar tersimpan untuk diekspor ke PDF.");
+    return;
+  }
+
+  const prevText = els.exportSetlistPdfBtn.textContent;
+  els.exportSetlistPdfBtn.disabled = true;
+  els.exportSetlistPdfBtn.textContent = "Membuat PDF...";
+
+  try {
+    const blocks = filtered
+      .filter((entry) => entry && entry.session)
+      .map((entry, idx) => {
+        const songHtml = buildSongSheetHtml({
+          session: entry.session,
+          semitones: Number(entry.semitones) || 0,
+          activeKey: entry.activeKey || "C major",
+          chordMode: entry.chordMode || "original",
+          chordProText: entry.chordProText || "",
+          savedMeta: {
+            eventName: entry.eventName,
+            eventDate: entry.eventDate,
+            setlistNote: entry.setlistNote,
+          },
+        });
+        return idx === 0 ? songHtml : `<div class="pdf-page-break"></div>${songHtml}`;
+      });
+
+    const chosenEvent = els.savedEventFilter?.value || filtered[0]?.eventName || "Setlist";
+    const filename = buildPdfFilename({
+      eventName: `Setlist-${chosenEvent}`,
+      eventDate: filtered[0]?.eventDate || todayIsoDate(),
+    });
+    await downloadHtmlAsPdf(blocks.join(""), filename);
+    showToast(`PDF Setlist (${blocks.length} lagu) diunduh: ${filename}`);
+  } catch (err) {
+    showToast(`Gagal ekspor PDF Setlist: ${err.message}`);
+  } finally {
+    els.exportSetlistPdfBtn.disabled = false;
+    els.exportSetlistPdfBtn.textContent = prevText;
+  }
 }
 
 /* ---------- Saved Event & Setlist Library ---------- */
@@ -2561,6 +2694,8 @@ function wireEvents() {
     }
   });
 
+  els.exportPdfBtn.addEventListener("click", handleExportCurrentPdf);
+
   els.printSheetBtn.addEventListener("click", () => {
     buildPrintSheet();
     window.print();
@@ -2569,6 +2704,7 @@ function wireEvents() {
   // Save Event & Date + Saved Setlist Library events
   els.openSaveDialogBtn.addEventListener("click", () => openSaveEventDialog(false));
   els.savedTabNewBtn?.addEventListener("click", () => openSaveEventDialog(false));
+  els.exportSetlistPdfBtn?.addEventListener("click", handleExportSetlistPdf);
   els.saveEventForm?.addEventListener("submit", handleSaveEventSubmit);
   els.cancelSaveDialogBtn?.addEventListener("click", closeSaveEventDialog);
   els.savedSearchInput?.addEventListener("input", renderSavedLibraryUI);

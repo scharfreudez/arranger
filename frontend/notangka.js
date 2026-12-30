@@ -104,12 +104,12 @@ export function renderNotAngkaHtml(input) {
           ? `<span class="na-oct-bot" aria-hidden="true">${"•".repeat(Math.min(Math.abs(tok.octave), 2))}</span>`
           : "";
 
-      // Crisp SVG slash across the digit (prints reliably in PDF)
+      // Crisp SVG slash across the digit (explicit width/height for html2canvas & PDF fidelity)
       let slashSvg = "";
       if (tok.accidental === "sharp") {
-        slashSvg = `<svg class="na-slash-svg" viewBox="0 0 14 18" aria-hidden="true"><line x1="2" y1="15" x2="12" y2="3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+        slashSvg = `<svg class="na-slash-svg" width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><line x1="2" y1="15" x2="12" y2="3" stroke="#1b6c80" stroke-width="1.6" stroke-linecap="round"/></svg>`;
       } else if (tok.accidental === "flat") {
-        slashSvg = `<svg class="na-slash-svg" viewBox="0 0 14 18" aria-hidden="true"><line x1="2" y1="3" x2="12" y2="15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+        slashSvg = `<svg class="na-slash-svg" width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><line x1="2" y1="3" x2="12" y2="15" stroke="#1b6c80" stroke-width="1.6" stroke-linecap="round"/></svg>`;
       }
 
       const accLabel =

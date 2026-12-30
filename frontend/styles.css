@@ -1852,6 +1852,119 @@ body {
   }
 }
 
+/* ---------- Direct PDF Render Host (A4 210mm off-screen for html2pdf) ---------- */
+
+.pdf-render-host {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 760px;
+  background: #ffffff;
+  color: #111111;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.pdf-document {
+  width: 100%;
+  background: #ffffff;
+  color: #111111;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 6px 4px;
+}
+
+.pdf-page-break {
+  page-break-before: always;
+  break-before: page;
+  height: 1px;
+}
+
+.pdf-document .print-header,
+.print-only .print-header {
+  border-bottom: 2px solid #131416;
+  padding-bottom: 10px;
+  margin-bottom: 16px;
+}
+
+.pdf-document .print-title,
+.print-only .print-title {
+  margin: 0 0 6px 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #131416;
+}
+
+.pdf-document .print-meta,
+.print-only .print-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #3a3c3e;
+  margin-top: 2px;
+}
+
+.pdf-document .print-section,
+.print-only .print-section {
+  margin-bottom: 14px;
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.pdf-document .print-section h2,
+.print-only .print-section h2 {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #131416;
+  border-bottom: 1px solid #d4d6d8;
+  padding-bottom: 3px;
+}
+
+.pdf-document .print-grid,
+.print-only .print-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pdf-document .print-bar,
+.print-only .print-bar {
+  border: 1px solid #c9cccf;
+  border-radius: 4px;
+  padding: 7px 8px;
+  background: #ffffff;
+}
+
+.pdf-document .print-bar-chord,
+.print-only .print-bar-chord {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  color: #131416;
+}
+
+.pdf-document .print-bar-note,
+.print-only .print-bar-note {
+  font-size: 10px;
+  color: #55585a;
+  margin-top: 2px;
+}
+
+.pdf-document .print-notes-list,
+.print-only .print-notes-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #1f2124;
+}
+
+.pdf-document .cp-notangka-row {
+  background: #f6f8f9;
+  margin: 4px 0;
+}
+
 /* ---------- Print / PDF View ---------- */
 
 .print-only {
@@ -1865,7 +1978,8 @@ body {
   }
 
   .app-frame,
-  .toast {
+  .toast,
+  .pdf-render-host {
     display: none !important;
   }
 
@@ -1874,66 +1988,5 @@ body {
     padding: 0;
     font-family: var(--font-sans);
     color: #111111;
-  }
-
-  .print-header {
-    border-bottom: 2px solid #111111;
-    padding-bottom: 10px;
-    margin-bottom: 16px;
-  }
-
-  .print-title {
-    margin: 0 0 6px 0;
-    font-size: 20px;
-    font-weight: 600;
-  }
-
-  .print-meta {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: #333333;
-  }
-
-  .print-section {
-    margin-bottom: 16px;
-    page-break-inside: avoid;
-  }
-
-  .print-section h2 {
-    margin: 0 0 8px 0;
-    font-size: 14px;
-    font-weight: 600;
-    border-bottom: 1px solid #cccccc;
-    padding-bottom: 3px;
-  }
-
-  .print-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 8px;
-  }
-
-  .print-bar {
-    border: 1px solid #bbbbbb;
-    border-radius: 4px;
-    padding: 6px 8px;
-  }
-
-  .print-bar-chord {
-    font-family: var(--font-mono);
-    font-size: 15px;
-    font-weight: 600;
-  }
-
-  .print-bar-note {
-    font-size: 10px;
-    color: #555555;
-  }
-
-  .print-notes-list {
-    margin: 0;
-    padding-left: 18px;
-    font-size: 12px;
-    line-height: 1.5;
   }
 }
