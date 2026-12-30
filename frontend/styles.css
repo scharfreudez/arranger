@@ -1649,6 +1649,34 @@ body {
   flex-wrap: wrap;
 }
 
+.lyrics-search-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lyrics-search-input {
+  height: 28px;
+  width: 210px;
+  padding: 0 9px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.lyrics-search-input::placeholder {
+  color: var(--faint);
+}
+
+.lyrics-search-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
 /* Inline Section Repeat Customizer right on main Lead Sheet */
 .lead-repeat-bar {
   display: flex;
@@ -2033,9 +2061,16 @@ body {
   z-index: 100;
 }
 
-/* ---------- Responsive (Tablet & Phone) ---------- */
+/* ---------- Responsive (Laptop Scaled, Tablet & Phone) ---------- */
 
-@media (max-width: 1080px) {
+@media (max-width: 1180px) {
+  .split-workspace {
+    grid-template-columns: 320px minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+
+@media (max-width: 900px) {
   .topbar {
     flex-wrap: wrap;
   }
@@ -2048,6 +2083,11 @@ body {
 
   .split-workspace {
     grid-template-columns: 1fr;
+  }
+
+  /* Keep Lembar Lagu (Lirik & Chord) above the fold on smaller viewports */
+  .editor-column {
+    order: -1;
   }
 
   .player-column {

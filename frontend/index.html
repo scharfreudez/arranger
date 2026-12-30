@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <div class="app-frame">
@@ -312,6 +312,18 @@
               </div>
 
               <div class="lyrics-lead-right">
+                <form id="lyrics-search-form" class="lyrics-search-form" autocomplete="off">
+                  <label class="sr-only" for="lyrics-search-input">Cari judul lagu untuk ambil lirik</label>
+                  <input
+                    type="text"
+                    id="lyrics-search-input"
+                    class="lyrics-search-input"
+                    placeholder="Cari lirik lagu (mis. Kasih SetiaMu)..."
+                  />
+                  <button type="submit" id="fetch-lyrics-btn" class="btn btn-secondary btn-sm">
+                    Cari Lirik
+                  </button>
+                </form>
                 <button type="button" id="toggle-lyrics-editor-btn" class="btn btn-secondary btn-sm" aria-pressed="false">
                   Edit Lirik &amp; Not Angka
                 </button>
@@ -801,6 +813,6 @@
   <!-- Toast notification -->
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

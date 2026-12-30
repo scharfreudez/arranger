@@ -19,6 +19,11 @@ import {
   generateEntryId,
 } from "./library.js";
 import { buildPdfFilename, downloadHtmlAsPdf } from "./pdf-export.js";
+import {
+  cleanYouTubeTitleForLyrics,
+  searchLyricsFromLrclib,
+  buildChordProFromLyrics,
+} from "./lyrics-fetcher.js";
 
 // Only attempt local FastAPI backend when running on loopback (127.0.0.1 / localhost)
 const IS_LOCALHOST =
@@ -170,6 +175,9 @@ const els = {
   leadModeReharmBtn: document.getElementById("lead-mode-reharm-btn"),
   leadModePill: document.getElementById("lead-mode-pill"),
   toggleLyricsVisibilityBtn: document.getElementById("toggle-lyrics-visibility-btn"),
+  lyricsSearchForm: document.getElementById("lyrics-search-form"),
+  lyricsSearchInput: document.getElementById("lyrics-search-input"),
+  fetchLyricsBtn: document.getElementById("fetch-lyrics-btn"),
   toggleLyricsEditorBtn: document.getElementById("toggle-lyrics-editor-btn"),
   showBeatsCheckbox: document.getElementById("show-beats-checkbox"),
   leadRepeatItems: document.getElementById("lead-repeat-items"),
@@ -2123,23 +2131,96 @@ function renderRawTimelineTable() {
 /* ---------- Local ChordPro + Not Angka Lyrics (100% Browser Only) ---------- */
 
 function loadLocalChordPro() {
+  let hasStoredLyrics = false;
   try {
     let saved = localStorage.getItem(getStorageKey());
-    if (saved === null) {
-      if (state.session?.arrangement?.ai_mode === "sample") {
-        saved = SAMPLE_CHORDPRO_DEFAULT;
-      } else if (state.session) {
-        saved = buildSeededChordProString();
-      }
+    if (saved && saved.trim()) {
+      hasStoredLyrics = true;
+    } else if (state.session?.arrangement?.ai_mode === "sample") {
+      saved = SAMPLE_CHORDPRO_DEFAULT;
+    } else if (state.session) {
+      saved = buildSeededChordProString();
     }
     els.chordproTextarea.value = saved || "";
     els.localSaveStatus.textContent = saved
-      ? "100% Lokal (tersimpan di browser)"
+      ? "100% Lokal (lirik tidak pernah dikirim ke AI)"
       : "Kosong (100% lokal)";
   } catch {
     els.localSaveStatus.textContent = "localStorage tidak tersedia";
   }
+
+  // Pre-fill quick lyrics search box with cleaned song title
+  if (els.lyricsSearchInput && state.session?.video?.title) {
+    const mode = state.session.arrangement?.ai_mode;
+    els.lyricsSearchInput.value =
+      mode === "sample" ? "" : cleanYouTubeTitleForLyrics(state.session.video.title);
+  }
+
   renderChordProPreview();
+
+  // For newly loaded YouTube songs with no saved lyrics yet, automatically search LRCLIB in browser
+  if (
+    !hasStoredLyrics &&
+    state.session?.video?.video_id &&
+    state.session?.arrangement?.ai_mode !== "sample"
+  ) {
+    autoFetchLyricsForSession(state.session.video.title, true);
+  }
+}
+
+async function autoFetchLyricsForSession(queryTitle, silent = false) {
+  if (!state.session) return;
+  const query = String(queryTitle || "").trim();
+  if (!query) {
+    if (!silent) showToast("Ketik judul lagu di kotak Cari Lirik terlebih dahulu.");
+    return;
+  }
+
+  const expectedVideoId = state.session.video?.video_id || "";
+  if (els.fetchLyricsBtn) {
+    els.fetchLyricsBtn.disabled = true;
+    els.fetchLyricsBtn.textContent = "Mencari...";
+  }
+  els.localSaveStatus.textContent = `Mencari lirik "${query}" langsung di browser...`;
+
+  try {
+    const found = await searchLyricsFromLrclib(
+      query,
+      Number(state.session.video?.duration) || 0
+    );
+    // Abort if user switched to another song while request was in flight
+    if ((state.session?.video?.video_id || "") !== expectedVideoId) return;
+
+    if (!found) {
+      els.localSaveStatus.textContent =
+        "Lirik belum ditemukan otomatis. Coba ketik judul singkat di 'Cari Lirik' atau tempel di 'Edit Lirik'.";
+      if (!silent) {
+        showToast("Lirik tidak ditemukan untuk judul tersebut. Coba kata kunci lebih singkat.");
+      }
+      return;
+    }
+
+    const alignedChordPro = buildChordProFromLyrics(
+      found,
+      state.session.arrangement?.sections || [],
+      Number(state.session.video?.duration) || 180
+    );
+    if (alignedChordPro) {
+      els.chordproTextarea.value = alignedChordPro;
+      saveLocalChordPro();
+      renderChordProPreview();
+      const syncTag = found.syncedLyrics ? "sinkron ketukan" : "teks lirik";
+      els.localSaveStatus.textContent = `Lirik "${found.trackName}" (${syncTag}) dimuat 100% lokal di browser.`;
+      if (!silent) {
+        showToast(`Lirik "${found.trackName}" berhasil dimuat dengan chord di atasnya.`);
+      }
+    }
+  } finally {
+    if (els.fetchLyricsBtn) {
+      els.fetchLyricsBtn.disabled = false;
+      els.fetchLyricsBtn.textContent = "Cari Lirik";
+    }
+  }
 }
 
 function buildSeededChordProString() {
@@ -3104,6 +3185,12 @@ function wireEvents() {
     if (!state.ytPlayer || typeof state.ytPlayer.getCurrentTime !== "function") return;
     clearActiveClipState();
     seekToTime(state.ytPlayer.getCurrentTime() + 5, true);
+  });
+
+  els.lyricsSearchForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = els.lyricsSearchInput?.value.trim() || state.session?.video?.title || "";
+    autoFetchLyricsForSession(q, false);
   });
 
   els.toggleLyricsEditorBtn?.addEventListener("click", () => {
