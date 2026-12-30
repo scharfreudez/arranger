@@ -31,6 +31,7 @@ class AudioFetchResult:
     thumbnail: str
     audio_path: Path
     cached: bool
+    description: str = ""
     ffmpeg_warning: Optional[str] = None
 
 
@@ -199,6 +200,7 @@ def fetch_youtube_audio(
                 thumbnail=meta.get("thumbnail", f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"),
                 audio_path=cached_wav,
                 cached=True,
+                description=str(meta.get("description") or ""),
                 ffmpeg_warning=ffmpeg_warning,
             )
         except Exception:
@@ -241,6 +243,7 @@ def fetch_youtube_audio(
         thumbnail = str(
             info.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
         )
+        description = str(info.get("description") or "")
 
         if duration > 15 * 60:
             raise ValueError(
@@ -260,6 +263,7 @@ def fetch_youtube_audio(
                 "duration": duration,
                 "channel": channel,
                 "thumbnail": thumbnail,
+                "description": description,
             }
             cached_meta.write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -272,6 +276,7 @@ def fetch_youtube_audio(
             thumbnail=thumbnail,
             audio_path=target_wav,
             cached=False,
+            description=description,
             ffmpeg_warning=ffmpeg_warning,
         )
     finally:

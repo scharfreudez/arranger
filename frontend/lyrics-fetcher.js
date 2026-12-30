@@ -11,6 +11,26 @@
 const LRCLIB_SEARCH_URL = "https://lrclib.net/api/search";
 
 /**
+ * Expand common Indonesian lyric contractions (e.g. T'rima -> Terima, S'gala -> Segala, S'lalu -> Selalu).
+ * @param {string} text
+ * @returns {string}
+ */
+export function expandIndonesianContractions(text) {
+  if (!text || typeof text !== "string") return "";
+  return text
+    .replace(/\bT['’]rima\b/gi, "Terima")
+    .replace(/\bS['’]gala\b/gi, "Segala")
+    .replace(/\bS['’]lalu\b/gi, "Selalu")
+    .replace(/\bS['’]lama/gi, "Selama")
+    .replace(/\bS['’]perti\b/gi, "Seperti")
+    .replace(/\bB['’]ri/gi, "Beri")
+    .replace(/\bK['’]rajaan\b/gi, "Kerajaan")
+    .replace(/\bK['’]muliaan\b/gi, "Kemuliaan")
+    .replace(/\bS['’]bab\b/gi, "Sebab")
+    .replace(/\bT['’]lah\b/gi, "Telah");
+}
+
+/**
  * Clean noisy YouTube video titles into a clean song search query.
  * e.g. "Kasih SetiaMu - True Worshippers (Official Lyric Video) [HD]" -> "Kasih SetiaMu True Worshippers"
  * @param {string} title
@@ -26,6 +46,156 @@ export function cleanYouTubeTitleForLyrics(title) {
     .replace(/\s+-\s+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Extract clean lyrics & section headings (Verse, Pre-Chorus, Chorus, Bridge, etc.)
+ * from a pasted YouTube video description, automatically removing URLs, social links,
+ * streaming credits, hashtags, and production notes.
+ * @param {string} rawText
+ * @returns {string}
+ */
+export function extractLyricsFromDescription(rawText) {
+  if (!rawText || typeof rawText !== "string") return "";
+  const lines = rawText.replace(/\r\n/g, "\n").split("\n");
+  const noiseRe =
+    /(?:https?:\/\/|www\.|spotify|apple\s*music|joox|deezer|youtube\s*music|instagram|tiktok|facebook|twitter|subscribe|follow\s+us|copyright|©|℗|published\s+by|produced\s+by|written\s+by|composed\s+by|arranged\s+by|directed\s+by|mixed\s+by|mastered\s+by|executive\s+producer|music\s+director|worship\s+leader|vocal|guitar|bass|drum|keyboard|piano|available\s+on|listen\s+to|dengarkan\s+di|dapatkan\s+di|beli\s+di|chord\s*chart|ccli|isrc|#\w+)/i;
+  const sectionRe =
+    /^(?:\[?\s*(?:intro|verse\s*\d*|bait\s*\d*|pre[\s-]*chorus\s*\d*|chorus\s*\d*|reff(?:rein)?\s*\d*|bridge\s*\d*|interlude|tag|coda|outro|ending)\s*\]?\s*:?)$/i;
+
+  // Check if the description explicitly marks a "Lyrics" / "Lirik" or first section header
+  let startIdx = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (/^(?:lyrics?|lirik)\s*:?$/i.test(t)) {
+      startIdx = i + 1;
+      break;
+    }
+    if (sectionRe.test(t)) {
+      startIdx = i;
+      break;
+    }
+  }
+
+  const kept = [];
+  let consecutiveBlanks = 0;
+  for (let i = startIdx; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) {
+      if (kept.length > 0 && consecutiveBlanks === 0) {
+        kept.push("");
+      }
+      consecutiveBlanks += 1;
+      continue;
+    }
+    consecutiveBlanks = 0;
+
+    if (noiseRe.test(line)) {
+      // Stop if we already collected lyrics and hit the credits/links footer
+      if (kept.filter(Boolean).length >= 4 && /^(?:written|produced|arranged|published|copyright|©|℗|follow|subscribe|available|listen|dengarkan|credits?)/i.test(line)) {
+        break;
+      }
+      continue;
+    }
+
+    // Skip separator lines like "-----" or "====="
+    if (/^[-=_*•·~]{3,}$/.test(line)) continue;
+
+    if (sectionRe.test(line)) {
+      const cleanHeader = line.replace(/^\[|\]$/g, "").replace(/:$/, "").trim();
+      kept.push(`__SECTION__:${cleanHeader}`);
+      continue;
+    }
+
+    kept.push(line);
+  }
+
+  // Trim trailing blanks
+  while (kept.length && !kept[kept.length - 1]) kept.pop();
+  return kept.join("\n");
+}
+
+/**
+ * Convert raw pasted lyrics OR a YouTube description into beat-bar ChordPro with chords above lines.
+ * Preserves explicit section labels (Verse, Chorus, Bridge) found in the pasted text.
+ * @param {string} rawPastedText
+ * @param {Array<object>} sections
+ * @returns {string}
+ */
+export function buildChordProFromPastedLyrics(rawPastedText, sections) {
+  const cleaned = extractLyricsFromDescription(rawPastedText);
+  if (!cleaned) return "";
+
+  // If the user already pasted ChordPro brackets like [G]Saat..., keep it intact!
+  if (/\[[A-G](?:#|b)?[^\]]*\]/.test(cleaned)) {
+    return cleaned.replace(/^__SECTION__:(.*)$/gm, "{c: $1}");
+  }
+
+  const lines = cleaned.split("\n");
+  const safeSections =
+    sections && sections.length
+      ? sections
+      : [{ name: "Verse 1", repeat: 1, bars: [{ chord: "C" }, { chord: "G/B" }, { chord: "Am7" }, { chord: "F" }] }];
+
+  const out = [];
+  let secCursor = 0;
+  let lineInSec = 0;
+  let activeChordPool = (safeSections[0].bars || []).map((b) => b.chord).filter((c) => c && c !== "N.C.");
+  if (!activeChordPool.length) activeChordPool = ["C", "G/B", "Am7", "F"];
+  let hasExplicitHeader = false;
+
+  for (const line of lines) {
+    if (!line.trim()) {
+      if (out.length && out[out.length - 1] !== "") out.push("");
+      if (!hasExplicitHeader && lineInSec > 0) {
+        secCursor += 1;
+        lineInSec = 0;
+        const nextSec = safeSections[secCursor % safeSections.length];
+        activeChordPool = (nextSec.bars || []).map((b) => b.chord).filter((c) => c && c !== "N.C.");
+        if (!activeChordPool.length) activeChordPool = ["C", "G/B", "Am7", "F"];
+      }
+      continue;
+    }
+
+    if (line.startsWith("__SECTION__:")) {
+      hasExplicitHeader = true;
+      const headerName = line.slice("__SECTION__:".length).trim();
+      const matchedSec = safeSections.find((s) =>
+        String(s.name || "").toLowerCase().includes(headerName.toLowerCase().split(/\s+/)[0])
+      );
+      const secObj = matchedSec || safeSections[secCursor % safeSections.length];
+      secCursor += 1;
+      lineInSec = 0;
+      activeChordPool = (secObj.bars || []).map((b) => b.chord).filter((c) => c && c !== "N.C.");
+      if (!activeChordPool.length) activeChordPool = ["C", "G/B", "Am7", "F"];
+
+      if (out.length && out[out.length - 1] !== "") out.push("");
+      out.push(`{c: ${headerName} (${secObj.repeat || 1}x)}`);
+      continue;
+    }
+
+    if (out.length === 0) {
+      const firstSec = safeSections[0];
+      out.push(`{c: ${firstSec.name} (${firstSec.repeat || 1}x)}`);
+    } else if (!hasExplicitHeader && lineInSec === 0 && out[out.length - 1] === "") {
+      const secObj = safeSections[secCursor % safeSections.length];
+      out.push(`{c: ${secObj.name} (${secObj.repeat || 1}x)}`);
+    }
+
+    const c1 = activeChordPool[(lineInSec * 2) % activeChordPool.length];
+    const c2 = activeChordPool[(lineInSec * 2 + 1) % activeChordPool.length];
+    const slots =
+      c2 && c2 !== c1 && line.split(/\s+/).length >= 3
+        ? [
+            { chord: c1, ratio: 0 },
+            { chord: c2, ratio: 0.55 },
+          ]
+        : [{ chord: c1, ratio: 0 }];
+    out.push(`| ${placeChordsInLyricLine(line, slots)} |`);
+    lineInSec += 1;
+  }
+
+  return out.join("\n").trim();
 }
 
 /**
@@ -247,8 +417,17 @@ export function buildChordProFromLyrics(lyricData, sections, durationSec = 180) 
  * @returns {Promise<{ trackName: string, artistName: string, syncedLyrics: string | null, plainLyrics: string | null } | null>}
  */
 export async function searchLyricsFromLrclib(rawTitle, targetDurationSec = 0) {
+  const cleanFull = cleanYouTubeTitleForLyrics(rawTitle);
+  const cleanShort = extractShortSongTitle(rawTitle);
   const queries = Array.from(
-    new Set([cleanYouTubeTitleForLyrics(rawTitle), extractShortSongTitle(rawTitle)].filter(Boolean))
+    new Set(
+      [
+        cleanFull,
+        expandIndonesianContractions(cleanFull),
+        cleanShort,
+        expandIndonesianContractions(cleanShort),
+      ].filter(Boolean)
+    )
   );
 
   for (const q of queries) {

@@ -187,6 +187,8 @@ def _run_analysis_pipeline(job_id: str, url: str, use_cache: bool) -> None:
                 "channel": audio_result.channel,
                 "thumbnail": audio_result.thumbnail,
                 "cached_audio": audio_result.cached,
+                # Local-only raw YouTube description for client-side lyrics extraction (NEVER sent to AI)
+                "local_description": audio_result.description,
             },
             "analysis": {
                 "bpm": round(analysis.bpm, 1),

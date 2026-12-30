@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="./styles.css?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <div class="app-frame">
@@ -388,6 +388,38 @@
                     <span class="status-pill status-neutral" id="lead-mode-pill">Asli</span>
                   </div>
                 </div>
+                <div id="missing-lyrics-helper" class="missing-lyrics-helper" hidden>
+                  <div class="missing-lyrics-head">
+                    <div>
+                      <strong id="missing-lyrics-title">Lirik otomatis belum tersedia di database publik untuk lagu ini.</strong>
+                      <p class="missing-lyrics-desc">
+                        Untuk lagu rohani/Indonesia yang tidak ada di LRCLIB, salin lirik dari deskripsi YouTube (link &amp; kredit otomatis dibersihkan) lalu tempel di bawah:
+                      </p>
+                    </div>
+                    <div class="missing-lyrics-links">
+                      <a id="open-yt-desc-link" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer">
+                        Buka YouTube
+                      </a>
+                      <button type="button" id="paste-clipboard-lyrics-btn" class="btn btn-primary btn-sm">
+                        Tempel dari Clipboard
+                      </button>
+                    </div>
+                  </div>
+                  <label class="sr-only" for="quick-paste-lyrics-input">Tempel lirik atau deskripsi YouTube</label>
+                  <textarea
+                    id="quick-paste-lyrics-input"
+                    class="quick-paste-textarea"
+                    rows="5"
+                    placeholder="Tempel lirik lagu atau seluruh teks deskripsi YouTube di sini (Verse, Chorus, Bridge otomatis dikenali)..."
+                  ></textarea>
+                  <div class="missing-lyrics-actions">
+                    <span class="editor-hint">Diproses 100% di browser Anda, tidak pernah dikirim ke AI.</span>
+                    <button type="button" id="apply-quick-lyrics-btn" class="btn btn-primary btn-sm">
+                      Susun Chord di Atas Lirik
+                    </button>
+                  </div>
+                </div>
+
                 <div id="chordpro-preview" class="chordpro-preview chordpro-preview-stage">
                   <p class="empty-copy">Ketik atau tempel lirik di editor untuk menampilkan chord tepat di atas ketukan lirik.</p>
                 </div>
@@ -813,6 +845,6 @@
   <!-- Toast notification -->
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>

@@ -23,6 +23,7 @@ import {
   cleanYouTubeTitleForLyrics,
   searchLyricsFromLrclib,
   buildChordProFromLyrics,
+  buildChordProFromPastedLyrics,
 } from "./lyrics-fetcher.js";
 
 // Only attempt local FastAPI backend when running on loopback (127.0.0.1 / localhost)
@@ -178,6 +179,12 @@ const els = {
   lyricsSearchForm: document.getElementById("lyrics-search-form"),
   lyricsSearchInput: document.getElementById("lyrics-search-input"),
   fetchLyricsBtn: document.getElementById("fetch-lyrics-btn"),
+  missingLyricsHelper: document.getElementById("missing-lyrics-helper"),
+  missingLyricsTitle: document.getElementById("missing-lyrics-title"),
+  openYtDescLink: document.getElementById("open-yt-desc-link"),
+  pasteClipboardLyricsBtn: document.getElementById("paste-clipboard-lyrics-btn"),
+  quickPasteLyricsInput: document.getElementById("quick-paste-lyrics-input"),
+  applyQuickLyricsBtn: document.getElementById("apply-quick-lyrics-btn"),
   toggleLyricsEditorBtn: document.getElementById("toggle-lyrics-editor-btn"),
   showBeatsCheckbox: document.getElementById("show-beats-checkbox"),
   leadRepeatItems: document.getElementById("lead-repeat-items"),
@@ -2130,7 +2137,48 @@ function renderRawTimelineTable() {
 
 /* ---------- Local ChordPro + Not Angka Lyrics (100% Browser Only) ---------- */
 
+function hideMissingLyricsHelper() {
+  if (els.missingLyricsHelper) els.missingLyricsHelper.hidden = true;
+}
+
+function showMissingLyricsHelper(songTitle, videoId) {
+  if (!els.missingLyricsHelper) return;
+  els.missingLyricsTitle.textContent = `Lirik otomatis belum tersedia di LRCLIB untuk "${songTitle || "lagu ini"}".`;
+  if (els.openYtDescLink) {
+    els.openYtDescLink.href = videoId
+      ? `https://www.youtube.com/watch?v=${videoId}`
+      : "https://www.youtube.com";
+    els.openYtDescLink.hidden = !videoId;
+  }
+  els.missingLyricsHelper.hidden = false;
+}
+
+function applyRawPastedLyrics(rawText) {
+  if (!state.session) return;
+  const text = String(rawText || "").trim();
+  if (!text) {
+    showToast("Tempel teks lirik atau deskripsi YouTube terlebih dahulu.");
+    return;
+  }
+  const chordPro = buildChordProFromPastedLyrics(
+    text,
+    state.session.arrangement?.sections || []
+  );
+  if (!chordPro) {
+    showToast("Tidak ditemukan baris lirik yang dapat disusun dari teks tersebut.");
+    return;
+  }
+  els.chordproTextarea.value = chordPro;
+  saveLocalChordPro();
+  renderChordProPreview();
+  hideMissingLyricsHelper();
+  if (els.quickPasteLyricsInput) els.quickPasteLyricsInput.value = "";
+  els.localSaveStatus.textContent = "Lirik & chord berhasil disusun 100% lokal di browser.";
+  showToast("Chord berhasil disusun tepat di atas lirik.");
+}
+
 function loadLocalChordPro() {
+  hideMissingLyricsHelper();
   let hasStoredLyrics = false;
   try {
     let saved = localStorage.getItem(getStorageKey());
@@ -2138,6 +2186,18 @@ function loadLocalChordPro() {
       hasStoredLyrics = true;
     } else if (state.session?.arrangement?.ai_mode === "sample") {
       saved = SAMPLE_CHORDPRO_DEFAULT;
+    } else if (state.session?.video?.local_description) {
+      // Local backend already retrieved YouTube description via yt-dlp -> extract lyrics 100% locally in JS!
+      const fromDesc = buildChordProFromPastedLyrics(
+        state.session.video.local_description,
+        state.session.arrangement?.sections || []
+      );
+      if (fromDesc) {
+        saved = fromDesc;
+        hasStoredLyrics = true;
+      } else {
+        saved = buildSeededChordProString();
+      }
     } else if (state.session) {
       saved = buildSeededChordProString();
     }
@@ -2149,7 +2209,6 @@ function loadLocalChordPro() {
     els.localSaveStatus.textContent = "localStorage tidak tersedia";
   }
 
-  // Pre-fill quick lyrics search box with cleaned song title
   if (els.lyricsSearchInput && state.session?.video?.title) {
     const mode = state.session.arrangement?.ai_mode;
     els.lyricsSearchInput.value =
@@ -2158,7 +2217,6 @@ function loadLocalChordPro() {
 
   renderChordProPreview();
 
-  // For newly loaded YouTube songs with no saved lyrics yet, automatically search LRCLIB in browser
   if (
     !hasStoredLyrics &&
     state.session?.video?.video_id &&
@@ -2188,14 +2246,14 @@ async function autoFetchLyricsForSession(queryTitle, silent = false) {
       query,
       Number(state.session.video?.duration) || 0
     );
-    // Abort if user switched to another song while request was in flight
     if ((state.session?.video?.video_id || "") !== expectedVideoId) return;
 
     if (!found) {
+      showMissingLyricsHelper(state.session.video?.title || query, expectedVideoId);
       els.localSaveStatus.textContent =
-        "Lirik belum ditemukan otomatis. Coba ketik judul singkat di 'Cari Lirik' atau tempel di 'Edit Lirik'.";
+        "Lirik belum ada di LRCLIB. Tempel lirik / deskripsi YouTube pada kotak di atas.";
       if (!silent) {
-        showToast("Lirik tidak ditemukan untuk judul tersebut. Coba kata kunci lebih singkat.");
+        showToast("Lirik belum ada di database publik. Tempel lirik dari deskripsi YouTube.");
       }
       return;
     }
@@ -2206,6 +2264,7 @@ async function autoFetchLyricsForSession(queryTitle, silent = false) {
       Number(state.session.video?.duration) || 180
     );
     if (alignedChordPro) {
+      hideMissingLyricsHelper();
       els.chordproTextarea.value = alignedChordPro;
       saveLocalChordPro();
       renderChordProPreview();
@@ -3191,6 +3250,25 @@ function wireEvents() {
     e.preventDefault();
     const q = els.lyricsSearchInput?.value.trim() || state.session?.video?.title || "";
     autoFetchLyricsForSession(q, false);
+  });
+
+  els.applyQuickLyricsBtn?.addEventListener("click", () => {
+    applyRawPastedLyrics(els.quickPasteLyricsInput?.value || "");
+  });
+
+  els.pasteClipboardLyricsBtn?.addEventListener("click", async () => {
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText || !clipText.trim()) {
+        showToast("Clipboard kosong. Salin lirik dari deskripsi YouTube terlebih dahulu.");
+        return;
+      }
+      if (els.quickPasteLyricsInput) els.quickPasteLyricsInput.value = clipText;
+      applyRawPastedLyrics(clipText);
+    } catch {
+      els.quickPasteLyricsInput?.focus();
+      showToast("Tekan Ctrl+V di kotak tempel lalu klik Susun Chord di Atas Lirik.");
+    }
   });
 
   els.toggleLyricsEditorBtn?.addEventListener("click", () => {
