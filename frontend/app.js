@@ -33,17 +33,25 @@ const STORAGE_PREFIX = "yt_chord_arranger_chordpro_v1:";
 const ARRANGEMENT_STORAGE_PREFIX = "yt_chord_arranger_ai_json_v1:";
 const CUSTOM_SECTIONS_STORAGE_PREFIX = "yt_chord_arranger_sections_v1:";
 
-const SAMPLE_CHORDPRO_DEFAULT = `{c: Verse 1 (2x)}
-n: 0 3 4/ 5 | 5 4 3 2 | 1 7, 6, 7\\ | 1 . . 0
-[G]Saat ku melang[D/F#]kah di dalam [Em7]terang-Mu [C]selalu
+const SAMPLE_CHORDPRO_DEFAULT = `{c: Intro (1x)}
+n: | 0 3 4/ 5 | 5 4 3 2 | 1 7, 6, 7\\ | 1 . . 0 |
+| [G](Pad hangat)   | [D/F#](Bass turun)   | [Em7](Instrumental)   | [C](Masuk bait)   |
+
+{c: Verse 1 (2x)}
+n: | 0 3 4/ 5 | 5 4 3 2 | 1 7, 6, 7\\ | 1 . . 0 |
+| [G]Saat ku melang- | [D/F#]kah di da- | [Em7]lam terang-Mu | [C]se-la-lu |
 
 {c: Pre-Chorus (1x)}
-n: 0 6, 7, 1 | 2 3 4/ 5 | 5 . 4 3 | 2 . . 0
-[Am7]Hati ini [G/B]bersyukur [C]angkat pu[Dsus4]jian
+n: | 0 6, 7, 1 | 2 3 4/ 5 | 5 . 4 3 | 2 . . 0 |
+| [Am7]Hati i-ni | [G/B]ber-syu-kur | [C]angkat pu- | [Dsus4]ji-an |
 
 {c: Chorus (2x)}
-n: 5 5/ 6 5 | 3 4 5 1' | 7\\ 6 5 4/ | 5 . . 0
-[G]Nada indah [C]mengalir [Em7]di setiap [D]waktu`;
+n: | 5 5/ 6 5 | 3 4 5 1' | 7\\ 6 5 4/ | 5 . . 0 |
+| [G]Na-da in-dah | [C]me-nga-lir | [Em7]di se-ti-ap | [D]wak-tu |
+
+{c: Bridge (1x)}
+n: | 0 4/ 5 6 | 7 . 6 5/ | 6 . 5 3 | 4 . 5 . |
+| [F#m7b5]Ku per-ca-ya | [B7]jan-ji-Mu | [Em7]te-tap se-ti-a | [C/D]s'la-ma-nya |`;
 
 const CHAT_BRIDGE_INSTRUCTIONS = `Kamu adalah music director, keyboardist, dan arranger band profesional.
 Di bawah ini HANYA terdapat data timeline harmonik murni (BPM, tangga nada, birama, dan daftar chord ber-timestamp) — TANPA lirik dan TANPA judul lagu.
@@ -68,6 +76,8 @@ const state = {
   hasCustomEdits: false,
   editingTarget: null,
   showBarNotes: true,
+  showBeatBars: true,
+  lyricsEditorOpen: true,
   autoScroll: true,
   videoVisible: false,
   clipStopAtSec: null, // auto-pause timestamp for Intro/Verse quick audio recall
@@ -155,6 +165,11 @@ const els = {
   listModulation: document.getElementById("list-modulation"),
   listMedley: document.getElementById("list-medley"),
   naKeypad: document.getElementById("na-keypad"),
+  toggleLyricsEditorBtn: document.getElementById("toggle-lyrics-editor-btn"),
+  showBeatsCheckbox: document.getElementById("show-beats-checkbox"),
+  chordproSplitLayout: document.getElementById("chordpro-split-layout"),
+  chordproEditorPanel: document.getElementById("chordpro-editor-panel"),
+  quickChordStamps: document.getElementById("quick-chord-stamps"),
   chordproTextarea: document.getElementById("chordpro-textarea"),
   chordproPreview: document.getElementById("chordpro-preview"),
   chordproKeyBadge: document.getElementById("chordpro-key-badge"),
@@ -177,6 +192,7 @@ const els = {
   editBarReharm: document.getElementById("edit-bar-reharm"),
   editBarNotAngka: document.getElementById("edit-bar-notangka"),
   editBarNaPreview: document.getElementById("edit-bar-na-preview"),
+  editBarLyric: document.getElementById("edit-bar-lyric"),
   editBarNote: document.getElementById("edit-bar-note"),
   deleteBarBtn: document.getElementById("delete-bar-btn"),
   cancelBarDialogBtn: document.getElementById("cancel-bar-dialog-btn"),
@@ -402,10 +418,10 @@ function buildStandaloneSampleSession() {
           start_sec: 12.8,
           end_sec: 25.6,
           bars: [
-            { start_sec: 12.8, end_sec: 16.0, chord: "G", reharm_chord: "Gadd9", note: "Electric piano lembut", not_angka: "" },
-            { start_sec: 16.0, end_sec: 19.2, chord: "D/F#", reharm_chord: "D/F#", note: "", not_angka: "" },
-            { start_sec: 19.2, end_sec: 22.4, chord: "Em7", reharm_chord: "Em7", note: "", not_angka: "" },
-            { start_sec: 22.4, end_sec: 25.6, chord: "C", reharm_chord: "Cmaj7", note: "", not_angka: "" },
+            { start_sec: 12.8, end_sec: 16.0, chord: "G", reharm_chord: "Gadd9", note: "Electric piano lembut", not_angka: "0 3 4/ 5", lyric: "Saat ku melang-" },
+            { start_sec: 16.0, end_sec: 19.2, chord: "D/F#", reharm_chord: "D/F#", note: "", not_angka: "5 4 3 2", lyric: "kah di da-" },
+            { start_sec: 19.2, end_sec: 22.4, chord: "Em7", reharm_chord: "Em7", note: "", not_angka: "1 7, 6, 7\\", lyric: "lam terang-Mu" },
+            { start_sec: 22.4, end_sec: 25.6, chord: "C", reharm_chord: "Cmaj7", note: "", not_angka: "1 . . 0", lyric: "se-la-lu" },
           ],
         },
         {
@@ -744,6 +760,7 @@ function ensureSectionDefaults(sections) {
       reharm_chord: b.reharm_chord || b.chord || "C",
       note: b.note || "",
       not_angka: b.not_angka || "",
+      lyric: b.lyric || "",
     })),
   }));
 }
@@ -1491,9 +1508,40 @@ function renderTransposedViews() {
   renderSongRoadmap();
   renderSectionJumpNav();
   renderChordGrid();
+  renderQuickChordStamps();
   renderArrangementSuggestions();
   renderRawTimelineTable();
   renderChordProPreview();
+}
+
+function renderQuickChordStamps() {
+  if (!els.quickChordStamps || !state.session) return;
+  const sections = state.session.arrangement?.sections || [];
+  const seen = new Set();
+  const chords = [];
+  for (const sec of sections) {
+    for (const bar of sec.bars || []) {
+      const base = state.chordMode === "reharm" && bar.reharm_chord ? bar.reharm_chord : bar.chord;
+      if (!base || base === "N.C.") continue;
+      if (!seen.has(base)) {
+        seen.add(base);
+        chords.push(base);
+      }
+    }
+  }
+  els.quickChordStamps.innerHTML = "";
+  for (const baseChord of chords.slice(0, 12)) {
+    const displayed = txChord(baseChord);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chord-stamp-btn";
+    btn.textContent = displayed;
+    btn.title = `Sisipkan [${displayed}] tepat di posisi kursor lirik`;
+    btn.addEventListener("click", () => {
+      insertAtCursor(els.chordproTextarea, `[${baseChord}]`);
+    });
+    els.quickChordStamps.appendChild(btn);
+  }
 }
 
 /* ---------- Song Roadmap Strip ---------- */
@@ -1635,6 +1683,7 @@ function openBarEditor(sIdx, bIdx) {
   els.editBarChord.value = txChord(bar.chord);
   els.editBarReharm.value = txChord(bar.reharm_chord || bar.chord);
   els.editBarNotAngka.value = bar.not_angka || "";
+  els.editBarLyric.value = bar.lyric || "";
   els.editBarNote.value = bar.note || "";
   updateBarDialogNaPreview();
 
@@ -1667,6 +1716,7 @@ function saveBarEditorChanges() {
   bar.chord = txToSourceKey(newChordInput);
   bar.reharm_chord = txToSourceKey(newReharmInput);
   bar.not_angka = els.editBarNotAngka.value.trim();
+  bar.lyric = els.editBarLyric.value.trim();
   bar.note = els.editBarNote.value.trim();
 
   saveCustomSections();
@@ -1836,6 +1886,7 @@ function renderChordGrid() {
         <span class="chord-symbol">${escapeHtml(displayChord)}</span>
         ${changedInReharm ? `<span class="chord-orig-ref mono">Asli: ${escapeHtml(origT)}</span>` : ""}
         ${bar.not_angka ? `<span class="chord-bar-na na-line-inline">${renderNotAngkaHtml(bar.not_angka)}</span>` : ""}
+        ${bar.lyric ? `<span class="chord-bar-lyric">${escapeHtml(bar.lyric)}</span>` : ""}
         ${state.showBarNotes && bar.note ? `<span class="chord-note">${escapeHtml(bar.note)}</span>` : ""}
       `;
 
@@ -1976,15 +2027,51 @@ function renderRawTimelineTable() {
 function loadLocalChordPro() {
   try {
     let saved = localStorage.getItem(getStorageKey());
-    if (saved === null && state.session?.arrangement?.ai_mode === "sample") {
-      saved = SAMPLE_CHORDPRO_DEFAULT;
+    if (saved === null) {
+      if (state.session?.arrangement?.ai_mode === "sample") {
+        saved = SAMPLE_CHORDPRO_DEFAULT;
+      } else if (state.session) {
+        saved = buildSeededChordProString();
+      }
     }
     els.chordproTextarea.value = saved || "";
-    els.localSaveStatus.textContent = saved ? "Dimuat dari localStorage" : "Kosong (lokal)";
+    els.localSaveStatus.textContent = saved
+      ? "100% Lokal (tersimpan di browser)"
+      : "Kosong (100% lokal)";
   } catch {
     els.localSaveStatus.textContent = "localStorage tidak tersedia";
   }
   renderChordProPreview();
+}
+
+function buildSeededChordProString() {
+  if (!state.session) return "";
+  const sections = state.session.arrangement?.sections || [];
+  const lines = [];
+  for (const sec of sections) {
+    const repLabel = sec.repeat && sec.repeat > 1 ? ` (${sec.repeat}x)` : " (1x)";
+    lines.push(`{c: ${sec.name}${repLabel}}`);
+
+    const bars = sec.bars || [];
+    const naParts = bars.map((b) => b.not_angka).filter(Boolean);
+    if (naParts.length) {
+      lines.push(`n: | ${naParts.join(" | ")} |`);
+    }
+
+    for (let i = 0; i < bars.length; i += 4) {
+      const slice = bars.slice(i, i + 4);
+      const row = slice
+        .map((b) => {
+          const c = state.chordMode === "reharm" && b.reharm_chord ? b.reharm_chord : b.chord;
+          const lyricText = b.lyric ? b.lyric : "ketik lirik bar ini";
+          return `[${c}]${lyricText}`;
+        })
+        .join(" | ");
+      lines.push(`| ${row} |`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n").trim();
 }
 
 function saveLocalChordPro() {
@@ -1999,15 +2086,10 @@ function saveLocalChordPro() {
   }
 }
 
-function renderChordProPreview() {
-  const raw = els.chordproTextarea.value || "";
-  if (!raw.trim()) {
-    els.chordproPreview.innerHTML = `<p class="empty-copy">Ketik atau tempel lirik berformat ChordPro di sisi kiri untuk melihat chord di atas lirik dan not angka bergaris miring.</p>`;
-    return;
-  }
-
-  const lines = parseChordProLines(raw, state.semitones, { targetKey: getActiveKey() });
-  els.chordproPreview.innerHTML = lines
+function renderChordProHtmlString(rawText, semitones, targetKey) {
+  if (!rawText || !rawText.trim()) return "";
+  const lines = parseChordProLines(rawText, semitones, { targetKey });
+  return lines
     .map((line) => {
       if (line.type === "empty") return `<div class="cp-empty-line"></div>`;
       if (line.type === "section" || line.type === "directive") {
@@ -2017,17 +2099,36 @@ function renderChordProPreview() {
         return `<div class="cp-notangka-row"><span class="na-line">${renderNotAngkaHtml(line.text)}</span></div>`;
       }
       const pairs = (line.segments || [])
-        .map(
-          (seg) => `
+        .map((seg) => {
+          let lyricHtml = escapeHtml(seg.lyric || " ");
+          if (state.showBeatBars) {
+            lyricHtml = lyricHtml.replaceAll("|", `<span class="cp-beat-bar">|</span>`);
+          } else {
+            lyricHtml = lyricHtml.replaceAll("|", "");
+          }
+          return `
           <span class="cp-pair">
-            <span class="cp-chord">${escapeHtml(seg.chord || " ")}</span>
-            <span class="cp-lyric">${escapeHtml(seg.lyric || " ")}</span>
-          </span>`
-        )
+            <span class="cp-chord-pill">${escapeHtml(seg.chord || " ")}</span>
+            <span class="cp-lyric">${lyricHtml}</span>
+          </span>`;
+        })
         .join("");
       return `<div class="cp-line">${pairs}</div>`;
     })
     .join("");
+}
+
+function renderChordProPreview() {
+  const raw = els.chordproTextarea.value || "";
+  if (!raw.trim()) {
+    els.chordproPreview.innerHTML = `<p class="empty-copy">Tempel lirik di editor sebelah kanan, letakkan kursor tepat di suku kata ketukan chord, lalu klik tombol chord untuk menaruh chord tepat di atas lirik.</p>`;
+    return;
+  }
+  els.chordproPreview.innerHTML = renderChordProHtmlString(
+    raw,
+    state.semitones,
+    getActiveKey()
+  );
 }
 
 function seedChordProFromGrid() {
@@ -2035,32 +2136,10 @@ function seedChordProFromGrid() {
     showToast("Muat lagu atau contoh terlebih dahulu.");
     return;
   }
-  const sections = state.session.arrangement?.sections || [];
-  const lines = [];
-  for (const sec of sections) {
-    const repLabel = sec.repeat && sec.repeat > 1 ? ` (${sec.repeat}x)` : "";
-    lines.push(`{c: ${sec.name}${repLabel}}`);
-
-    const naParts = (sec.bars || []).map((b) => b.not_angka).filter(Boolean);
-    if (naParts.length) {
-      lines.push(`n: ${naParts.join(" | ")}`);
-    } else {
-      lines.push(`n: 0 3 4/ 5 | 5 4 3 2`);
-    }
-
-    const chords = (sec.bars || [])
-      .map((b) => {
-        const c = state.chordMode === "reharm" && b.reharm_chord ? b.reharm_chord : b.chord;
-        return `[${c}] `;
-      })
-      .join("   ");
-    lines.push(`${chords}(tulis lirik di bawah chord di sini)`);
-    lines.push("");
-  }
-  els.chordproTextarea.value = lines.join("\n").trim();
+  els.chordproTextarea.value = buildSeededChordProString();
   saveLocalChordPro();
   renderChordProPreview();
-  showToast("Template lirik & not angka diisi dari struktur lagu.");
+  showToast("Lembar lirik & chord disinkronkan dari Chord Grid.");
 }
 
 /* ---------- Export: Copy Plain Text & Print/PDF ---------- */
@@ -2126,32 +2205,6 @@ function buildPlainTextSheet() {
   }
 
   return lines.join("\n");
-}
-
-function renderChordProHtmlString(rawText, semitones, targetKey) {
-  if (!rawText || !rawText.trim()) return "";
-  const lines = parseChordProLines(rawText, semitones, { targetKey });
-  return lines
-    .map((line) => {
-      if (line.type === "empty") return `<div class="cp-empty-line"></div>`;
-      if (line.type === "section" || line.type === "directive") {
-        return `<div class="cp-section-heading">${escapeHtml(line.text)}</div>`;
-      }
-      if (line.type === "notangka") {
-        return `<div class="cp-notangka-row"><span class="na-line">${renderNotAngkaHtml(line.text)}</span></div>`;
-      }
-      const pairs = (line.segments || [])
-        .map(
-          (seg) => `
-          <span class="cp-pair">
-            <span class="cp-chord">${escapeHtml(seg.chord || " ")}</span>
-            <span class="cp-lyric">${escapeHtml(seg.lyric || " ")}</span>
-          </span>`
-        )
-        .join("");
-      return `<div class="cp-line">${pairs}</div>`;
-    })
-    .join("");
 }
 
 function buildSongSheetHtml({
@@ -2477,7 +2530,7 @@ function openSavedEntry(entry) {
     chordProText: entry.chordProText,
     skipLocalRestore: true,
   });
-  switchTab("chords");
+  switchTab("lyrics");
   showToast(`Dibuka: ${entry.songTitle} (${entry.eventName})`);
 }
 
@@ -2829,6 +2882,21 @@ function wireEvents() {
     if (!state.ytPlayer || typeof state.ytPlayer.getCurrentTime !== "function") return;
     clearActiveClipState();
     seekToTime(state.ytPlayer.getCurrentTime() + 5, true);
+  });
+
+  els.toggleLyricsEditorBtn?.addEventListener("click", () => {
+    state.lyricsEditorOpen = !state.lyricsEditorOpen;
+    els.chordproEditorPanel.hidden = !state.lyricsEditorOpen;
+    els.chordproSplitLayout.classList.toggle("is-reader-only", !state.lyricsEditorOpen);
+    els.toggleLyricsEditorBtn.setAttribute("aria-pressed", String(state.lyricsEditorOpen));
+    els.toggleLyricsEditorBtn.textContent = state.lyricsEditorOpen
+      ? "Sembunyikan Editor"
+      : "Edit Lirik & Not Angka";
+  });
+
+  els.showBeatsCheckbox?.addEventListener("change", () => {
+    state.showBeatBars = els.showBeatsCheckbox.checked;
+    renderChordProPreview();
   });
 
   els.naKeypad?.addEventListener("click", (e) => {

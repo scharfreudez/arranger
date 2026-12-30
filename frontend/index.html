@@ -235,20 +235,20 @@
               class="tab-btn is-active"
               role="tab"
               aria-selected="true"
-              data-tab="chords"
-              id="tab-btn-chords"
+              data-tab="lyrics"
+              id="tab-btn-lyrics"
             >
-              Chord Grid &amp; Aransemen
+              Lirik, Chord &amp; Not Angka
             </button>
             <button
               type="button"
               class="tab-btn"
               role="tab"
               aria-selected="false"
-              data-tab="lyrics"
-              id="tab-btn-lyrics"
+              data-tab="chords"
+              id="tab-btn-chords"
             >
-              Lirik, Chord &amp; Not Angka
+              Chord Grid &amp; Aransemen
             </button>
             <button
               type="button"
@@ -282,8 +282,101 @@
             </button>
           </div>
 
-          <!-- TAB 1: Chord Grid & AI Arrangement -->
-          <div class="tab-panel is-active" id="tab-panel-chords" role="tabpanel" aria-labelledby="tab-btn-chords">
+          <!-- TAB 1 (DEFAULT): Beat-Aligned Chord-over-Lyrics & Not Angka Lead Sheet (100% Local) -->
+          <div class="tab-panel is-active" id="tab-panel-lyrics" role="tabpanel" aria-labelledby="tab-btn-lyrics">
+            <div class="lyrics-lead-toolbar">
+              <div class="lyrics-lead-left">
+                <button type="button" id="toggle-lyrics-editor-btn" class="btn btn-primary btn-sm" aria-pressed="true">
+                  Sembunyikan Editor
+                </button>
+                <button type="button" id="seed-chordpro-btn" class="btn btn-secondary btn-sm">
+                  Sinkronkan dari Chord Grid
+                </button>
+                <label class="voicing-notes-toggle">
+                  <input type="checkbox" id="show-beats-checkbox" checked />
+                  <span>Garis ketukan (|)</span>
+                </label>
+              </div>
+              <span class="mono num panel-meta" id="local-save-status">100% Lokal (tanpa kirim lirik ke AI)</span>
+            </div>
+
+            <div class="chordpro-split" id="chordpro-split-layout">
+              <div class="panel chordpro-preview-panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">Lembar Lagu — Chord di Atas Lirik &amp; Not Angka</h2>
+                  <span class="panel-meta mono num" id="chordpro-key-badge">Do = G major (0 st)</span>
+                </div>
+                <div id="chordpro-preview" class="chordpro-preview">
+                  <p class="empty-copy">Ketik atau tempel lirik di editor untuk menampilkan chord tepat di atas ketukan lirik.</p>
+                </div>
+              </div>
+
+              <div class="panel chordpro-editor-panel" id="chordpro-editor-panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">Editor Lirik, Ketukan Chord &amp; Not Angka</h2>
+                  <button type="button" id="clear-chordpro-btn" class="btn btn-text btn-sm">Bersihkan</button>
+                </div>
+
+                <!-- Quick Chord Stamp Bar: place cursor on exact lyric syllable & click chord -->
+                <div class="chord-stamp-bar" id="chord-stamp-bar" aria-label="Sisipkan chord cepat ke posisi kursor">
+                  <span class="na-keypad-label">Sisip Chord</span>
+                  <div id="quick-chord-stamps" class="quick-chord-stamps"></div>
+                </div>
+
+                <!-- Not Angka Keypad (natural, sharp /, flat \, octave dots) -->
+                <div class="na-keypad" id="na-keypad" aria-label="Keypad Not Angka">
+                  <div class="na-keypad-row">
+                    <span class="na-keypad-label">Not</span>
+                    <button type="button" class="na-key" data-insert="1 ">1</button>
+                    <button type="button" class="na-key" data-insert="2 ">2</button>
+                    <button type="button" class="na-key" data-insert="3 ">3</button>
+                    <button type="button" class="na-key" data-insert="4 ">4</button>
+                    <button type="button" class="na-key" data-insert="5 ">5</button>
+                    <button type="button" class="na-key" data-insert="6 ">6</button>
+                    <button type="button" class="na-key" data-insert="7 ">7</button>
+                    <button type="button" class="na-key" data-insert="0 ">0</button>
+                    <button type="button" class="na-key" data-insert=". ">.</button>
+                    <button type="button" class="na-key" data-insert="| ">|</button>
+                  </div>
+                  <div class="na-keypad-row">
+                    <span class="na-keypad-label">Sharp (/)</span>
+                    <button type="button" class="na-key na-key-render" data-insert="1/ " data-na="1/" title="1 sharp (Di)">1/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="2/ " data-na="2/" title="2 sharp (Ri)">2/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="4/ " data-na="4/" title="4 sharp (Fi)">4/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="5/ " data-na="5/" title="5 sharp (Sel)">5/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="6/ " data-na="6/" title="6 sharp (Li)">6/</button>
+                    <span class="na-keypad-label na-keypad-sep">Flat (\)</span>
+                    <button type="button" class="na-key na-key-render" data-insert="2\ " data-na="2\" title="2 flat (Ra)">2\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="3\ " data-na="3\" title="3 flat (Me)">3\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="5\ " data-na="5\" title="5 flat (Se)">5\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="6\ " data-na="6\" title="6 flat (Le)">6\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="7\ " data-na="7\" title="7 flat (Te)">7\</button>
+                  </div>
+                  <div class="na-keypad-row">
+                    <span class="na-keypad-label">Oktaf &amp; Bar</span>
+                    <button type="button" class="na-key na-key-wide" data-insert="'" title="Titik atas (oktaf tinggi)">Tinggi (')</button>
+                    <button type="button" class="na-key na-key-wide" data-insert="," title="Titik bawah (oktaf rendah)">Rendah (,)</button>
+                    <button type="button" class="na-key na-key-wide" data-insert="&#10;n: " title="Sisipkan baris Not Angka baru">+ Not Angka</button>
+                    <button type="button" class="na-key na-key-wide" data-insert=" | " title="Sisipkan garis birama/ketukan">+ Garis Bar (|)</button>
+                  </div>
+                </div>
+
+                <label class="sr-only" for="chordpro-textarea">Teks ChordPro Lirik, Chord, dan Not Angka</label>
+                <textarea
+                  id="chordpro-textarea"
+                  class="chordpro-textarea mono"
+                  rows="15"
+                  placeholder="{c: Verse 1 (2x)}&#10;n: | 0 3 4/ 5 | 5 4 3 2 | 1 7, 6, 7\ | 1 . . 0 |&#10;| [G]Saat ku melang- | [D/F#]kah di da- | [Em7]lam terang-Mu | [C]se-la-lu |"
+                ></textarea>
+                <div class="editor-footer">
+                  <span class="editor-hint">Letakkan kursor di suku kata tepat pada ketukan, lalu klik tombol chord di atas. Gunakan <code>|</code> untuk batas birama.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Chord Grid & AI Arrangement -->
+          <div class="tab-panel" id="tab-panel-chords" role="tabpanel" aria-labelledby="tab-btn-chords" hidden>
             <div class="chords-toolbar">
               <div class="segmented-control" role="group" aria-label="Mode Progresi Chord">
                 <button type="button" class="seg-btn is-active" id="mode-original-btn" data-mode="original">
@@ -400,85 +493,6 @@
                 </article>
               </div>
             </section>
-          </div>
-
-          <!-- TAB 2: Local ChordPro Lyrics & Rehearsal Notes (100% Client-Side) -->
-          <div class="tab-panel" id="tab-panel-lyrics" role="tabpanel" aria-labelledby="tab-btn-lyrics" hidden>
-            <div class="local-privacy-bar">
-              <span><strong>Penyimpanan 100% Lokal:</strong> Lirik dan catatan ChordPro disimpan di <code>localStorage</code> browser Anda dan tidak pernah dikirim ke server backend maupun Claude API.</span>
-              <span class="mono num" id="local-save-status">Belum ada perubahan</span>
-            </div>
-
-            <div class="chordpro-split">
-              <div class="panel chordpro-editor-panel">
-                <div class="panel-header">
-                  <h2 class="panel-title">Editor Lirik, Chord &amp; Not Angka</h2>
-                  <button type="button" id="seed-chordpro-btn" class="btn btn-secondary btn-sm">
-                    Isi dari Struktur Lagu
-                  </button>
-                </div>
-
-                <!-- Not Angka Keypad (natural, sharp /, flat \, octave dots) -->
-                <div class="na-keypad" id="na-keypad" aria-label="Keypad Not Angka">
-                  <div class="na-keypad-row">
-                    <span class="na-keypad-label">Not</span>
-                    <button type="button" class="na-key" data-insert="1 ">1</button>
-                    <button type="button" class="na-key" data-insert="2 ">2</button>
-                    <button type="button" class="na-key" data-insert="3 ">3</button>
-                    <button type="button" class="na-key" data-insert="4 ">4</button>
-                    <button type="button" class="na-key" data-insert="5 ">5</button>
-                    <button type="button" class="na-key" data-insert="6 ">6</button>
-                    <button type="button" class="na-key" data-insert="7 ">7</button>
-                    <button type="button" class="na-key" data-insert="0 ">0</button>
-                    <button type="button" class="na-key" data-insert=". ">.</button>
-                    <button type="button" class="na-key" data-insert="| ">|</button>
-                  </div>
-                  <div class="na-keypad-row">
-                    <span class="na-keypad-label">Sharp (/)</span>
-                    <button type="button" class="na-key na-key-render" data-insert="1/ " data-na="1/" title="1 sharp (Di)">1/</button>
-                    <button type="button" class="na-key na-key-render" data-insert="2/ " data-na="2/" title="2 sharp (Ri)">2/</button>
-                    <button type="button" class="na-key na-key-render" data-insert="4/ " data-na="4/" title="4 sharp (Fi)">4/</button>
-                    <button type="button" class="na-key na-key-render" data-insert="5/ " data-na="5/" title="5 sharp (Sel)">5/</button>
-                    <button type="button" class="na-key na-key-render" data-insert="6/ " data-na="6/" title="6 sharp (Li)">6/</button>
-                    <span class="na-keypad-label na-keypad-sep">Flat (\)</span>
-                    <button type="button" class="na-key na-key-render" data-insert="2\ " data-na="2\" title="2 flat (Ra)">2\</button>
-                    <button type="button" class="na-key na-key-render" data-insert="3\ " data-na="3\" title="3 flat (Me)">3\</button>
-                    <button type="button" class="na-key na-key-render" data-insert="5\ " data-na="5\" title="5 flat (Se)">5\</button>
-                    <button type="button" class="na-key na-key-render" data-insert="6\ " data-na="6\" title="6 flat (Le)">6\</button>
-                    <button type="button" class="na-key na-key-render" data-insert="7\ " data-na="7\" title="7 flat (Te)">7\</button>
-                  </div>
-                  <div class="na-keypad-row">
-                    <span class="na-keypad-label">Oktaf &amp; Baris</span>
-                    <button type="button" class="na-key na-key-wide" data-insert="'" title="Titik atas (oktaf tinggi)">Tinggi (')</button>
-                    <button type="button" class="na-key na-key-wide" data-insert="," title="Titik bawah (oktaf rendah)">Rendah (,)</button>
-                    <button type="button" class="na-key na-key-wide" data-insert="&#10;n: " title="Sisipkan baris Not Angka baru">+ Baris Not Angka</button>
-                    <button type="button" class="na-key na-key-wide" data-insert="[]" title="Sisipkan tanda chord">+ [Chord]</button>
-                  </div>
-                </div>
-
-                <label class="sr-only" for="chordpro-textarea">Teks ChordPro Lirik, Chord, dan Not Angka</label>
-                <textarea
-                  id="chordpro-textarea"
-                  class="chordpro-textarea mono"
-                  rows="15"
-                  placeholder="{c: Verse 1 (2x)}&#10;n: 0 3 4/ 5 | 5 4 3 2 | 1 7, 6, 7\ | 1 . . 0&#10;[G]Tempel lirik latihan [D/F#]di sini dengan [Em7]chord di atas [C]lirik"
-                ></textarea>
-                <div class="editor-footer">
-                  <span class="editor-hint">Sintaks: <code>[Chord]Lirik</code> · <code>n: 3 4/ 5 7\ 1'</code> · <code>{c: Bagian}</code></span>
-                  <button type="button" id="clear-chordpro-btn" class="btn btn-text">Bersihkan</button>
-                </div>
-              </div>
-
-              <div class="panel chordpro-preview-panel">
-                <div class="panel-header">
-                  <h2 class="panel-title">Pratinjau Chord di Atas Lirik &amp; Not Angka</h2>
-                  <span class="panel-meta mono num" id="chordpro-key-badge">Do = C (0 st)</span>
-                </div>
-                <div id="chordpro-preview" class="chordpro-preview">
-                  <p class="empty-copy">Ketik atau tempel lirik berformat ChordPro di sisi kiri untuk melihat chord di atas lirik dan not angka bergaris miring.</p>
-                </div>
-              </div>
-            </div>
           </div>
 
           <!-- TAB 3: Saved Arrangements & Event Setlist Library (100% Local + JSON Backup) -->
@@ -685,6 +699,11 @@
             <span class="na-live-label">Pratinjau:</span>
             <span id="edit-bar-na-preview" class="na-line-inline"></span>
           </div>
+        </div>
+
+        <div class="field-group">
+          <label for="edit-bar-lyric" class="field-label">Lirik pada Bar Ini (opsional — ikut disinkronkan ke Lembar Lagu)</label>
+          <input type="text" id="edit-bar-lyric" class="field-input" placeholder="mis. Saat ku melangkah" />
         </div>
 
         <div class="field-group">

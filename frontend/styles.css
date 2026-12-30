@@ -991,6 +991,12 @@ body {
   color: var(--text);
 }
 
+.chord-bar-lyric {
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.35;
+}
+
 /* ---------- Song Roadmap & Section Customizer ---------- */
 
 .song-roadmap-bar {
@@ -1624,7 +1630,60 @@ body {
   line-height: 1.45;
 }
 
-/* ---------- Local ChordPro Tab ---------- */
+/* ---------- Local ChordPro & Lead Sheet Tab ---------- */
+
+.lyrics-lead-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.lyrics-lead-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chord-stamp-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  flex-wrap: wrap;
+}
+
+.quick-chord-stamps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.chord-stamp-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chord-stamp-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
 
 .local-privacy-bar {
   display: flex;
@@ -1643,9 +1702,40 @@ body {
 
 .chordpro-split {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1.15fr 0.85fr;
   gap: 16px;
   align-items: start;
+}
+
+.chordpro-split.is-reader-only {
+  grid-template-columns: 1fr;
+}
+
+.cp-beat-bar {
+  display: inline-block;
+  color: var(--control);
+  font-family: var(--font-mono);
+  font-weight: 400;
+  margin: 0 6px;
+  user-select: none;
+}
+
+.cp-chord-pill {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  min-height: 18px;
+  padding-right: 8px;
+  letter-spacing: -0.01em;
+}
+
+.cp-beat-ruler {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+  letter-spacing: 0.08em;
 }
 
 .chordpro-textarea {
