@@ -69,6 +69,10 @@ const state = {
   editingTarget: null,
   showBarNotes: true,
   autoScroll: true,
+  videoVisible: false,
+  clipStopAtSec: null, // auto-pause timestamp for Intro/Verse quick audio recall
+  activeClipId: null, // "intro15" | "intro30" | "verse20" | null
+  pendingAutoPlayClip: null, // { startSec, durationSec, label, clipId }
   activeBarKey: null,
   activeSectionIndex: -1,
   pollTimer: null,
@@ -108,6 +112,16 @@ const els = {
   kpiMeter: document.getElementById("kpi-meter"),
   kpiLiveChord: document.getElementById("kpi-live-chord"),
   playerTimeReadout: document.getElementById("player-time-readout"),
+  toggleVideoModeBtn: document.getElementById("toggle-video-mode-btn"),
+  audioStatusText: document.getElementById("audio-status-text"),
+  audioClipBadge: document.getElementById("audio-clip-badge"),
+  audioScrubber: document.getElementById("audio-scrubber"),
+  audioScrubberFill: document.getElementById("audio-scrubber-fill"),
+  clipIntro15Btn: document.getElementById("clip-intro-15-btn"),
+  clipIntro30Btn: document.getElementById("clip-intro-30-btn"),
+  clipVerseBtn: document.getElementById("clip-verse-btn"),
+  clipStopBtn: document.getElementById("clip-stop-btn"),
+  playerViewport: document.getElementById("player-viewport"),
   playerEmptyState: document.getElementById("player-empty-state"),
   playerBackBtn: document.getElementById("player-back-btn"),
   playerPlayBtn: document.getElementById("player-play-btn"),
@@ -862,20 +876,87 @@ function loadYouTubeIframeAPI() {
   };
 }
 
+function setAudioControlsEnabled(enabled) {
+  els.playerBackBtn.disabled = !enabled;
+  els.playerPlayBtn.disabled = !enabled;
+  els.playerFwdBtn.disabled = !enabled;
+  els.clipIntro15Btn.disabled = !enabled;
+  els.clipIntro30Btn.disabled = !enabled;
+  els.clipVerseBtn.disabled = !enabled;
+  els.clipStopBtn.disabled = !enabled;
+}
+
+function clearActiveClipState() {
+  state.clipStopAtSec = null;
+  state.activeClipId = null;
+  els.audioClipBadge.hidden = true;
+  [els.clipIntro15Btn, els.clipIntro30Btn, els.clipVerseBtn].forEach((b) =>
+    b?.classList.remove("is-clip-active")
+  );
+}
+
+function getFirstVerseStartSec() {
+  const sections = state.session?.arrangement?.sections || [];
+  const verse = sections.find((s) => /verse|bait/i.test(s.name || ""));
+  if (verse && Number.isFinite(Number(verse.start_sec))) {
+    return Math.max(0, Number(verse.start_sec));
+  }
+  return sections.length > 1 ? Number(sections[1].start_sec) || 12 : 12;
+}
+
+function playAudioClip(startSec, durationSec, label, clipId = null) {
+  const start = Math.max(0, Number(startSec) || 0);
+  const dur = Math.max(5, Number(durationSec) || 15);
+  clearActiveClipState();
+  state.clipStopAtSec = start + dur;
+  state.activeClipId = clipId;
+
+  if (clipId === "intro15") els.clipIntro15Btn.classList.add("is-clip-active");
+  if (clipId === "intro30") els.clipIntro30Btn.classList.add("is-clip-active");
+  if (clipId === "verse20") els.clipVerseBtn.classList.add("is-clip-active");
+
+  els.audioStatusText.textContent = `Memutar ${label} (${formatTime(start)} – ${formatTime(start + dur)})`;
+  els.audioClipBadge.textContent = `${dur} dtk`;
+  els.audioClipBadge.hidden = false;
+
+  if (state.ytPlayer && typeof state.ytPlayer.seekTo === "function") {
+    state.ytPlayer.seekTo(start, true);
+    if (typeof state.ytPlayer.playVideo === "function") {
+      state.ytPlayer.playVideo();
+    }
+    syncActiveChordAtTime(start, false);
+  } else {
+    state.pendingAutoPlayClip = { startSec: start, durationSec: dur, label, clipId };
+  }
+}
+
+function stopAudioPlayback() {
+  clearActiveClipState();
+  if (state.ytPlayer && typeof state.ytPlayer.pauseVideo === "function") {
+    state.ytPlayer.pauseVideo();
+  }
+  els.playerPlayBtn.textContent = "Putar Penuh";
+  if (state.session?.video?.video_id) {
+    els.audioStatusText.textContent = "Audio dijeda. Pilih Intro / Bait untuk dengar cepat.";
+  }
+}
+
 function mountYouTubePlayer(videoId) {
+  clearActiveClipState();
   if (!videoId) {
     els.playerEmptyState.hidden = false;
     els.playerEmptyState.innerHTML =
-      "<p>Mode contoh aktif. Tempel URL YouTube di bilah atas untuk memutar dan menyinkronkan video asli.</p>";
-    els.playerBackBtn.disabled = true;
-    els.playerPlayBtn.disabled = true;
-    els.playerFwdBtn.disabled = true;
+      "<p>Mode contoh aktif. Tempel URL YouTube di bilah atas untuk memutar audio &amp; menyinkronkan lagu asli.</p>";
+    els.audioStatusText.textContent =
+      "Tempel URL YouTube di atas untuk dengar cepat Intro & Bait (audio saja).";
+    els.audioScrubberFill.style.width = "0%";
+    setAudioControlsEnabled(false);
     return;
   }
   els.playerEmptyState.hidden = true;
-  els.playerBackBtn.disabled = false;
-  els.playerPlayBtn.disabled = false;
-  els.playerFwdBtn.disabled = false;
+  els.audioStatusText.textContent =
+    "Mode audio siap. Klik Intro 15 dtk, Intro + Bait 30 dtk, atau Bait 1.";
+  setAudioControlsEnabled(true);
 
   if (!state.ytApiReady || !window.YT || !window.YT.Player) {
     state.pendingVideoId = videoId;
@@ -883,7 +964,14 @@ function mountYouTubePlayer(videoId) {
   }
 
   if (state.ytPlayer && typeof state.ytPlayer.cueVideoById === "function") {
-    state.ytPlayer.cueVideoById(videoId);
+    if (state.pendingAutoPlayClip) {
+      const clip = state.pendingAutoPlayClip;
+      state.pendingAutoPlayClip = null;
+      state.ytPlayer.loadVideoById({ videoId, startSeconds: clip.startSec });
+      playAudioClip(clip.startSec, clip.durationSec, clip.label, clip.clipId);
+    } else {
+      state.ytPlayer.cueVideoById(videoId);
+    }
     return;
   }
 
@@ -897,10 +985,19 @@ function mountYouTubePlayer(videoId) {
     events: {
       onReady: () => {
         startPlayheadSync();
+        if (state.pendingAutoPlayClip) {
+          const clip = state.pendingAutoPlayClip;
+          state.pendingAutoPlayClip = null;
+          playAudioClip(clip.startSec, clip.durationSec, clip.label, clip.clipId);
+        }
       },
       onStateChange: (event) => {
         const playing = event.data === window.YT.PlayerState.PLAYING;
-        els.playerPlayBtn.textContent = playing ? "Jeda" : "Putar";
+        els.playerPlayBtn.textContent = playing ? "Jeda" : "Putar Penuh";
+        if (!playing && event.data === window.YT.PlayerState.ENDED) {
+          clearActiveClipState();
+          els.audioStatusText.textContent = "Pemutaran selesai.";
+        }
       },
     },
   });
@@ -927,6 +1024,25 @@ function startPlayheadSync() {
       Number(state.session?.video?.duration) ||
       0;
     els.playerTimeReadout.textContent = `${formatTime(current)} / ${formatTime(duration)}`;
+
+    const pct = duration > 0 ? Math.min(100, Math.max(0, (current / duration) * 100)) : 0;
+    els.audioScrubberFill.style.width = `${pct.toFixed(1)}%`;
+    els.audioScrubber.setAttribute("aria-valuenow", String(Math.round(pct)));
+
+    // Auto-pause when quick Intro/Verse recall clip finishes
+    if (state.clipStopAtSec !== null) {
+      const remaining = Math.ceil(state.clipStopAtSec - current);
+      if (remaining <= 0) {
+        if (typeof state.ytPlayer.pauseVideo === "function") {
+          state.ytPlayer.pauseVideo();
+        }
+        clearActiveClipState();
+        els.audioStatusText.textContent = "Pratinjau selesai. Klik ulang atau Putar Penuh.";
+      } else {
+        els.audioClipBadge.textContent = `-${remaining} dtk`;
+      }
+    }
+
     syncActiveChordAtTime(current, state.autoScroll);
   }, 150);
 }
@@ -2302,12 +2418,23 @@ function renderSavedLibraryUI() {
         </div>
       </div>
       <div class="saved-row-actions">
+        ${entry.videoId ? `<button type="button" class="btn btn-secondary btn-sm" data-action="preview-audio">Intro 15 dtk</button>` : ""}
         <button type="button" class="btn btn-primary btn-sm" data-action="open">Buka</button>
         <button type="button" class="btn btn-secondary btn-sm" data-action="copy">Salin ke Acara Lain</button>
         <button type="button" class="btn btn-danger-text btn-sm" data-action="delete">Hapus</button>
       </div>
     `;
 
+    row.querySelector('[data-action="preview-audio"]')?.addEventListener("click", () => {
+      state.pendingAutoPlayClip = {
+        startSec: 0,
+        durationSec: 15,
+        label: `Intro (${entry.songTitle})`,
+        clipId: "intro15",
+      };
+      mountYouTubePlayer(entry.videoId);
+      showToast(`Memutar 15 detik awal: ${entry.songTitle}`);
+    });
     row.querySelector('[data-action="open"]').addEventListener("click", () => {
       openSavedEntry(entry);
     });
@@ -2643,22 +2770,64 @@ function wireEvents() {
     showToast("Cache aransemen AI dihapus.");
   });
 
+  // Audio-Only vs Video toggle + Quick Intro / Verse Recall clips
+  els.toggleVideoModeBtn?.addEventListener("click", () => {
+    state.videoVisible = !state.videoVisible;
+    els.playerViewport.classList.toggle("is-audio-only", !state.videoVisible);
+    els.toggleVideoModeBtn.setAttribute("aria-pressed", String(state.videoVisible));
+    els.toggleVideoModeBtn.textContent = state.videoVisible ? "Mode Audio Saja" : "Tampilkan Video";
+  });
+
+  els.clipIntro15Btn?.addEventListener("click", () => {
+    playAudioClip(0, 15, "Intro 15 dtk", "intro15");
+  });
+
+  els.clipIntro30Btn?.addEventListener("click", () => {
+    playAudioClip(0, 30, "Intro + Bait 30 dtk", "intro30");
+  });
+
+  els.clipVerseBtn?.addEventListener("click", () => {
+    const startSec = getFirstVerseStartSec();
+    playAudioClip(startSec, 20, "Bait 1", "verse20");
+  });
+
+  els.clipStopBtn?.addEventListener("click", stopAudioPlayback);
+
+  els.audioScrubber?.addEventListener("click", (e) => {
+    if (!state.session?.video?.video_id) return;
+    const rect = els.audioScrubber.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const duration =
+      Number(state.ytPlayer?.getDuration?.()) ||
+      Number(state.session?.video?.duration) ||
+      0;
+    if (duration > 0) {
+      clearActiveClipState();
+      seekToTime(ratio * duration, true);
+    }
+  });
+
   els.playerPlayBtn.addEventListener("click", () => {
     if (!state.ytPlayer || typeof state.ytPlayer.getPlayerState !== "function") return;
+    clearActiveClipState();
     if (state.ytPlayer.getPlayerState() === window.YT.PlayerState.PLAYING) {
       state.ytPlayer.pauseVideo();
+      els.audioStatusText.textContent = "Audio dijeda.";
     } else {
       state.ytPlayer.playVideo();
+      els.audioStatusText.textContent = "Memutar audio penuh...";
     }
   });
 
   els.playerBackBtn.addEventListener("click", () => {
     if (!state.ytPlayer || typeof state.ytPlayer.getCurrentTime !== "function") return;
+    clearActiveClipState();
     seekToTime(state.ytPlayer.getCurrentTime() - 5, true);
   });
 
   els.playerFwdBtn.addEventListener("click", () => {
     if (!state.ytPlayer || typeof state.ytPlayer.getCurrentTime !== "function") return;
+    clearActiveClipState();
     seekToTime(state.ytPlayer.getCurrentTime() + 5, true);
   });
 

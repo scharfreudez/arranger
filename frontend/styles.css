@@ -556,7 +556,69 @@ body {
   color: var(--muted);
 }
 
-/* ---------- YouTube Player ---------- */
+/* ---------- YouTube Player (Audio-Only Compact Default + Expandable Video) ---------- */
+
+.player-panel {
+  position: relative;
+}
+
+.player-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+}
+
+.audio-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.audio-status-text {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.audio-scrubber {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--active);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.audio-scrubber-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 140ms linear;
+}
+
+.audio-quick-clips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.audio-quick-clips .btn.is-clip-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
 
 .player-viewport {
   position: relative;
@@ -564,6 +626,17 @@ body {
   aspect-ratio: 16 / 9;
   background: #131416;
   border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+/* Keep YouTube IFrame alive in DOM for audio playback while visually hidden in Audio-Only mode */
+.player-viewport.is-audio-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  aspect-ratio: auto;
+  opacity: 0.01;
+  pointer-events: none;
   overflow: hidden;
 }
 

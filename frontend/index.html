@@ -136,11 +136,55 @@
         <aside class="player-column">
           <div class="panel player-panel">
             <div class="panel-header">
-              <h2 class="panel-title">Pemutar YouTube</h2>
-              <span class="mono num time-readout" id="player-time-readout">00:00 / 00:00</span>
+              <h2 class="panel-title">Pratinjau Audio YouTube</h2>
+              <div class="player-header-right">
+                <span class="mono num time-readout" id="player-time-readout">00:00 / 00:00</span>
+                <button type="button" id="toggle-video-mode-btn" class="sec-mini-btn" aria-pressed="false">
+                  Tampilkan Video
+                </button>
+              </div>
             </div>
 
-            <div class="player-viewport" id="player-viewport">
+            <!-- Compact Audio-Only Recall Box (Default) -->
+            <div id="audio-preview-box" class="audio-preview-box">
+              <div class="audio-status-row">
+                <span id="audio-status-text" class="audio-status-text">
+                  Tempel URL YouTube di atas untuk dengar cepat Intro &amp; Bait.
+                </span>
+                <span id="audio-clip-badge" class="status-pill status-neutral mono" hidden>00:15</span>
+              </div>
+
+              <div
+                id="audio-scrubber"
+                class="audio-scrubber"
+                role="slider"
+                tabindex="0"
+                aria-label="Posisi audio YouTube"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
+                <div id="audio-scrubber-fill" class="audio-scrubber-fill" style="width: 0%"></div>
+              </div>
+
+              <div class="audio-quick-clips" aria-label="Putar cepat pengingat lagu">
+                <button type="button" id="clip-intro-15-btn" class="btn btn-secondary btn-sm" disabled>
+                  Intro 15 dtk
+                </button>
+                <button type="button" id="clip-intro-30-btn" class="btn btn-secondary btn-sm" disabled>
+                  Intro + Bait 30 dtk
+                </button>
+                <button type="button" id="clip-verse-btn" class="btn btn-secondary btn-sm" disabled>
+                  Bait 1 (20 dtk)
+                </button>
+                <button type="button" id="clip-stop-btn" class="btn btn-text btn-sm" disabled>
+                  Stop
+                </button>
+              </div>
+            </div>
+
+            <!-- YouTube IFrame stays mounted (audio-only minimized by default, expandable) -->
+            <div class="player-viewport is-audio-only" id="player-viewport">
               <div id="yt-player-mount" class="yt-player-mount"></div>
               <div id="player-empty-state" class="player-empty-state">
                 <p>Pemutar YouTube akan muncul di sini setelah video dimuat.</p>
@@ -149,7 +193,7 @@
 
             <div class="player-controls">
               <button type="button" id="player-back-btn" class="btn btn-secondary btn-sm" disabled>-5 dtk</button>
-              <button type="button" id="player-play-btn" class="btn btn-primary btn-sm" disabled>Putar</button>
+              <button type="button" id="player-play-btn" class="btn btn-primary btn-sm" disabled>Putar Penuh</button>
               <button type="button" id="player-fwd-btn" class="btn btn-secondary btn-sm" disabled>+5 dtk</button>
               <label class="autoscroll-toggle">
                 <input type="checkbox" id="autoscroll-checkbox" checked />
