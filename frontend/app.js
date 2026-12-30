@@ -1,0 +1,2247 @@
+import {
+  KEY_OPTIONS,
+  parseKey,
+  transposeKey,
+  semitonesBetweenKeys,
+  transposeChord,
+  transposeProgressionText,
+  parseChordProLines,
+} from "./transposer.js";
+import { renderNotAngkaHtml, normalizeNotAngkaText } from "./notangka.js";
+
+// Only attempt local FastAPI backend when running on loopback (127.0.0.1 / localhost)
+const IS_LOCALHOST =
+  window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+const API_BASE = !IS_LOCALHOST
+  ? null
+  : window.location.port === "8000"
+    ? ""
+    : "http://127.0.0.1:8000";
+
+const STORAGE_PREFIX = "yt_chord_arranger_chordpro_v1:";
+const ARRANGEMENT_STORAGE_PREFIX = "yt_chord_arranger_ai_json_v1:";
+const CUSTOM_SECTIONS_STORAGE_PREFIX = "yt_chord_arranger_sections_v1:";
+
+const SAMPLE_CHORDPRO_DEFAULT = `{c: Verse 1 (2x)}
+n: 0 3 4/ 5 | 5 4 3 2 | 1 7, 6, 7\\ | 1 . . 0
+[G]Saat ku melang[D/F#]kah di dalam [Em7]terang-Mu [C]selalu
+
+{c: Pre-Chorus (1x)}
+n: 0 6, 7, 1 | 2 3 4/ 5 | 5 . 4 3 | 2 . . 0
+[Am7]Hati ini [G/B]bersyukur [C]angkat pu[Dsus4]jian
+
+{c: Chorus (2x)}
+n: 5 5/ 6 5 | 3 4 5 1' | 7\\ 6 5 4/ | 5 . . 0
+[G]Nada indah [C]mengalir [Em7]di setiap [D]waktu`;
+
+const CHAT_BRIDGE_INSTRUCTIONS = `Kamu adalah music director, keyboardist, dan arranger band profesional.
+Di bawah ini HANYA terdapat data timeline harmonik murni (BPM, tangga nada, birama, dan daftar chord ber-timestamp) — TANPA lirik dan TANPA judul lagu.
+
+Tugasmu:
+1. Bersihkan noise deteksi audio agar progresi chord selaras secara harmonik dengan tangga nada lagu.
+2. Bagi timeline menjadi bagian lagu logis (Intro, Verse 1, Pre-Chorus, Chorus, Verse 2, Bridge, Outro) berdasarkan pola pengulangan chord, sambil menjaga start_sec dan end_sec tetap akurat.
+3. Untuk setiap bar, berikan chord (versi bersih) dan reharm_chord (versi reharmonisasi keyboard: add9, maj7, m9, sus4, slash bass).
+4. Berikan saran aransemen konkret: passing_chords, voicing_substitutions, modulation_options (overtone), dan medley_transitions.
+5. Balas HANYA dengan JSON valid memakai struktur: cleaned_key, harmony_notes, sections[{name, start_sec, end_sec, bars[{start_sec, end_sec, chord, reharm_chord, note}]}], arrangement_suggestions{passing_chords, voicing_substitutions, modulation_options, medley_transitions}.`;
+
+const state = {
+  backendOnline: false,
+  session: null,
+  originalSectionsSnapshot: null,
+  semitones: 0,
+  targetKeyOverride: null,
+  chordMode: "original",
+  editMode: false,
+  hasCustomEdits: false,
+  editingTarget: null,
+  showBarNotes: true,
+  autoScroll: true,
+  activeBarKey: null,
+  activeSectionIndex: -1,
+  pollTimer: null,
+  playheadTimer: null,
+  ytPlayer: null,
+  ytApiReady: false,
+  pendingVideoId: null,
+};
+
+// DOM References
+const els = {
+  envBadge: document.getElementById("env-badge"),
+  analyzeForm: document.getElementById("analyze-form"),
+  ytUrlInput: document.getElementById("yt-url-input"),
+  useCacheCheckbox: document.getElementById("use-cache-checkbox"),
+  analyzeBtn: document.getElementById("analyze-btn"),
+  loadSampleBtn: document.getElementById("load-sample-btn"),
+  copySheetBtn: document.getElementById("copy-sheet-btn"),
+  printSheetBtn: document.getElementById("print-sheet-btn"),
+  noticesStack: document.getElementById("notices-stack"),
+  progressPanel: document.getElementById("progress-panel"),
+  progressFill: document.getElementById("progress-fill"),
+  progressMessage: document.getElementById("progress-message"),
+  progressPercent: document.getElementById("progress-percent"),
+  songTitle: document.getElementById("song-title"),
+  songSubline: document.getElementById("song-subline"),
+  transposeDownBtn: document.getElementById("transpose-down-btn"),
+  transposeUpBtn: document.getElementById("transpose-up-btn"),
+  transposeResetBtn: document.getElementById("transpose-reset-btn"),
+  semitoneReadout: document.getElementById("semitone-readout"),
+  targetKeySelect: document.getElementById("target-key-select"),
+  kpiOrigKey: document.getElementById("kpi-orig-key"),
+  kpiActiveKey: document.getElementById("kpi-active-key"),
+  kpiBpm: document.getElementById("kpi-bpm"),
+  kpiMeter: document.getElementById("kpi-meter"),
+  kpiLiveChord: document.getElementById("kpi-live-chord"),
+  playerTimeReadout: document.getElementById("player-time-readout"),
+  playerEmptyState: document.getElementById("player-empty-state"),
+  playerBackBtn: document.getElementById("player-back-btn"),
+  playerPlayBtn: document.getElementById("player-play-btn"),
+  playerFwdBtn: document.getElementById("player-fwd-btn"),
+  autoscrollCheckbox: document.getElementById("autoscroll-checkbox"),
+  sectionCountMeta: document.getElementById("section-count-meta"),
+  sectionJumpList: document.getElementById("section-jump-list"),
+  aiModePill: document.getElementById("ai-mode-pill"),
+  harmonyNotesText: document.getElementById("harmony-notes-text"),
+  modeOriginalBtn: document.getElementById("mode-original-btn"),
+  modeReharmBtn: document.getElementById("mode-reharm-btn"),
+  toggleEditModeBtn: document.getElementById("toggle-edit-mode-btn"),
+  openAddSectionBtn: document.getElementById("open-add-section-btn"),
+  addSectionForm: document.getElementById("add-section-form"),
+  newSectionPreset: document.getElementById("new-section-preset"),
+  newSectionName: document.getElementById("new-section-name"),
+  newSectionRepeat: document.getElementById("new-section-repeat"),
+  cancelAddSectionBtn: document.getElementById("cancel-add-section-btn"),
+  songRoadmapBar: document.getElementById("song-roadmap-bar"),
+  songRoadmapItems: document.getElementById("song-roadmap-items"),
+  resetEditsBtn: document.getElementById("reset-edits-btn"),
+  showBarNotesCheckbox: document.getElementById("show-bar-notes-checkbox"),
+  chordSectionsContainer: document.getElementById("chord-sections-container"),
+  arrangementSection: document.getElementById("arrangement-section"),
+  countPassing: document.getElementById("count-passing"),
+  countVoicing: document.getElementById("count-voicing"),
+  countModulation: document.getElementById("count-modulation"),
+  countMedley: document.getElementById("count-medley"),
+  listPassingChords: document.getElementById("list-passing-chords"),
+  listVoicingSubs: document.getElementById("list-voicing-subs"),
+  listModulation: document.getElementById("list-modulation"),
+  listMedley: document.getElementById("list-medley"),
+  naKeypad: document.getElementById("na-keypad"),
+  chordproTextarea: document.getElementById("chordpro-textarea"),
+  chordproPreview: document.getElementById("chordpro-preview"),
+  chordproKeyBadge: document.getElementById("chordpro-key-badge"),
+  localSaveStatus: document.getElementById("local-save-status"),
+  seedChordproBtn: document.getElementById("seed-chordpro-btn"),
+  clearChordproBtn: document.getElementById("clear-chordpro-btn"),
+  rawCountMeta: document.getElementById("raw-count-meta"),
+  rawTimelineTbody: document.getElementById("raw-timeline-tbody"),
+  openBridgeBtn: document.getElementById("open-bridge-btn"),
+  copyAiPromptBtn: document.getElementById("copy-ai-prompt-btn"),
+  bridgePromptTextarea: document.getElementById("bridge-prompt-textarea"),
+  bridgeJsonInput: document.getElementById("bridge-json-input"),
+  applyAiJsonBtn: document.getElementById("apply-ai-json-btn"),
+  resetBridgeBtn: document.getElementById("reset-bridge-btn"),
+  bridgeStatusText: document.getElementById("bridge-status-text"),
+  barEditorDialog: document.getElementById("bar-editor-dialog"),
+  barEditorForm: document.getElementById("bar-editor-form"),
+  barEditorContext: document.getElementById("bar-editor-context"),
+  editBarChord: document.getElementById("edit-bar-chord"),
+  editBarReharm: document.getElementById("edit-bar-reharm"),
+  editBarNotAngka: document.getElementById("edit-bar-notangka"),
+  editBarNaPreview: document.getElementById("edit-bar-na-preview"),
+  editBarNote: document.getElementById("edit-bar-note"),
+  deleteBarBtn: document.getElementById("delete-bar-btn"),
+  cancelBarDialogBtn: document.getElementById("cancel-bar-dialog-btn"),
+  printSheet: document.getElementById("print-sheet"),
+  toast: document.getElementById("toast"),
+};
+
+/* ---------- Utilities ---------- */
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+/** Extract an 11-character YouTube video ID from common URL formats purely in JS. */
+function extractYouTubeVideoId(url) {
+  if (!url || typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "youtu.be") {
+      const id = parsed.pathname.replace(/^\//, "").split("/")[0];
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (
+      host === "youtube.com" ||
+      host === "m.youtube.com" ||
+      host === "music.youtube.com" ||
+      host === "youtube-nocookie.com"
+    ) {
+      const v = parsed.searchParams.get("v");
+      if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      if (parts.length >= 2 && ["embed", "shorts", "live", "v"].includes(parts[0])) {
+        return /^[A-Za-z0-9_-]{11}$/.test(parts[1]) ? parts[1] : null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** Build strict Zero-Lyrics prompt locally in browser (works on GitHub Pages without backend). */
+function buildFreeChatPromptLocal(analysis) {
+  const strictPayload = {
+    bpm: Number(analysis?.bpm) || 80,
+    detected_key: analysis?.detected_key || "C major",
+    time_signature: analysis?.time_signature || "4/4",
+    chord_timeline: (analysis?.chord_timeline || []).map((ev) => ({
+      start_sec: round2(ev.start_sec),
+      end_sec: round2(ev.end_sec),
+      chord: String(ev.chord || "C"),
+    })),
+  };
+  return `${CHAT_BRIDGE_INSTRUCTIONS}\n\nDATA HARMONIK MURNI (ZERO LYRICS):\n\`\`\`json\n${JSON.stringify(strictPayload, null, 2)}\n\`\`\``;
+}
+
+/** Validate & normalize JSON pasted from Antigravity / Claude purely in browser. */
+function parseAndValidateArrangementJsonLocal(rawText, fallbackKey = "C major") {
+  let text = String(rawText || "").trim();
+  if (text.startsWith("```")) {
+    text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  }
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error("Teks tidak mengandung objek JSON valid.");
+  }
+  const parsed = JSON.parse(text.slice(start, end + 1));
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.sections) || !parsed.sections.length) {
+    throw new Error("JSON harus memiliki array 'sections' yang tidak kosong.");
+  }
+
+  const normalizedSections = parsed.sections
+    .map((sec, idx) => {
+      const bars = (sec.bars || []).map((b) => ({
+        start_sec: round2(b.start_sec),
+        end_sec: round2(b.end_sec),
+        chord: String(b.chord || "N.C.").trim(),
+        reharm_chord: String(b.reharm_chord || b.chord || "N.C.").trim(),
+        note: String(b.note || "").trim(),
+        not_angka: String(b.not_angka || "").trim(),
+      }));
+      if (!bars.length) return null;
+      return {
+        name: String(sec.name || `Bagian ${idx + 1}`).trim(),
+        repeat: Math.max(1, Math.min(8, Number(sec.repeat) || 1)),
+        start_sec: round2(sec.start_sec ?? bars[0].start_sec),
+        end_sec: round2(sec.end_sec ?? bars[bars.length - 1].end_sec),
+        bars,
+      };
+    })
+    .filter(Boolean);
+
+  if (!normalizedSections.length) {
+    throw new Error("Tidak ada bar chord yang valid di dalam 'sections'.");
+  }
+
+  const sug = parsed.arrangement_suggestions || {};
+  return {
+    ai_mode: "antigravity_claude_chat",
+    ai_notice: null,
+    cleaned_key: String(parsed.cleaned_key || fallbackKey).trim(),
+    harmony_notes: String(parsed.harmony_notes || "").trim(),
+    sections: normalizedSections,
+    arrangement_suggestions: {
+      passing_chords: Array.isArray(sug.passing_chords) ? sug.passing_chords : [],
+      voicing_substitutions: Array.isArray(sug.voicing_substitutions) ? sug.voicing_substitutions : [],
+      modulation_options: Array.isArray(sug.modulation_options) ? sug.modulation_options : [],
+      medley_transitions: Array.isArray(sug.medley_transitions) ? sug.medley_transitions : [],
+    },
+  };
+}
+
+/** Built-in standalone sample session so GitHub Pages loads instantaneously without FastAPI. */
+function buildStandaloneSampleSession() {
+  const sampleTimeline = [
+    { start_sec: 0.0, end_sec: 3.2, chord: "G", bar: 1, beat: 1, confidence: 0.91 },
+    { start_sec: 3.2, end_sec: 6.4, chord: "D/F#", bar: 2, beat: 1, confidence: 0.87 },
+    { start_sec: 6.4, end_sec: 9.6, chord: "Em7", bar: 3, beat: 1, confidence: 0.92 },
+    { start_sec: 9.6, end_sec: 12.8, chord: "C", bar: 4, beat: 1, confidence: 0.90 },
+    { start_sec: 12.8, end_sec: 16.0, chord: "G", bar: 5, beat: 1, confidence: 0.93 },
+    { start_sec: 16.0, end_sec: 19.2, chord: "D/F#", bar: 6, beat: 1, confidence: 0.88 },
+    { start_sec: 19.2, end_sec: 22.4, chord: "Em7", bar: 7, beat: 1, confidence: 0.90 },
+    { start_sec: 22.4, end_sec: 25.6, chord: "C", bar: 8, beat: 1, confidence: 0.89 },
+    { start_sec: 25.6, end_sec: 28.8, chord: "Am7", bar: 9, beat: 1, confidence: 0.88 },
+    { start_sec: 28.8, end_sec: 32.0, chord: "G/B", bar: 10, beat: 1, confidence: 0.86 },
+    { start_sec: 32.0, end_sec: 35.2, chord: "C", bar: 11, beat: 1, confidence: 0.91 },
+    { start_sec: 35.2, end_sec: 38.4, chord: "Dsus4", bar: 12, beat: 1, confidence: 0.85 },
+    { start_sec: 38.4, end_sec: 41.6, chord: "G", bar: 13, beat: 1, confidence: 0.94 },
+    { start_sec: 41.6, end_sec: 44.8, chord: "C", bar: 14, beat: 1, confidence: 0.91 },
+    { start_sec: 44.8, end_sec: 48.0, chord: "Em7", bar: 15, beat: 1, confidence: 0.92 },
+    { start_sec: 48.0, end_sec: 51.2, chord: "D", bar: 16, beat: 1, confidence: 0.90 },
+    { start_sec: 51.2, end_sec: 54.4, chord: "F#m7b5", bar: 17, beat: 1, confidence: 0.83 },
+    { start_sec: 54.4, end_sec: 57.6, chord: "B7", bar: 18, beat: 1, confidence: 0.85 },
+    { start_sec: 57.6, end_sec: 60.8, chord: "Em7", bar: 19, beat: 1, confidence: 0.91 },
+    { start_sec: 60.8, end_sec: 64.0, chord: "C/D", bar: 20, beat: 1, confidence: 0.87 },
+  ];
+  const analysis = {
+    bpm: 75.0,
+    detected_key: "G major",
+    time_signature: "4/4",
+    duration_sec: 64.0,
+    detector_backend: state.backendOnline ? "librosa-hpss-chroma" : "web-standalone",
+    raw_chord_count: sampleTimeline.length,
+    chord_timeline: sampleTimeline,
+  };
+  return {
+    video: {
+      video_id: "",
+      title: "Contoh Sesi Latihan — Progresi Pop/Ballad (G Major, 75 BPM)",
+      duration: 64.0,
+      channel: "Demo Workspace",
+      thumbnail: "",
+      cached_audio: false,
+    },
+    analysis,
+    arrangement: {
+      ai_mode: "sample",
+      ai_notice: null,
+      free_chat_prompt: buildFreeChatPromptLocal(analysis),
+      cleaned_key: "G major",
+      harmony_notes:
+        "Progresi I - V/7 - vi7 - IV stabil di G major dengan gerakan bass turun (G - F# - E) dan jembatan minor ii-V (F#m7b5 - B7) menuju Em7.",
+      sections: [
+        {
+          name: "Intro",
+          repeat: 1,
+          start_sec: 0.0,
+          end_sec: 12.8,
+          bars: [
+            { start_sec: 0.0, end_sec: 3.2, chord: "G", reharm_chord: "Gadd9", note: "Pad hangat + arpeggio", not_angka: "0 3 4/ 5" },
+            { start_sec: 3.2, end_sec: 6.4, chord: "D/F#", reharm_chord: "Dadd9/F#", note: "Bass F# melangkah turun", not_angka: "5 4 3 2" },
+            { start_sec: 6.4, end_sec: 9.6, chord: "Em7", reharm_chord: "Em9", note: "", not_angka: "1 7, 6, 7\\" },
+            { start_sec: 9.6, end_sec: 12.8, chord: "C", reharm_chord: "Cmaj9", note: "", not_angka: "1 . . 0" },
+          ],
+        },
+        {
+          name: "Verse 1",
+          repeat: 2,
+          start_sec: 12.8,
+          end_sec: 25.6,
+          bars: [
+            { start_sec: 12.8, end_sec: 16.0, chord: "G", reharm_chord: "Gadd9", note: "Electric piano lembut", not_angka: "" },
+            { start_sec: 16.0, end_sec: 19.2, chord: "D/F#", reharm_chord: "D/F#", note: "", not_angka: "" },
+            { start_sec: 19.2, end_sec: 22.4, chord: "Em7", reharm_chord: "Em7", note: "", not_angka: "" },
+            { start_sec: 22.4, end_sec: 25.6, chord: "C", reharm_chord: "Cmaj7", note: "", not_angka: "" },
+          ],
+        },
+        {
+          name: "Pre-Chorus",
+          repeat: 1,
+          start_sec: 25.6,
+          end_sec: 38.4,
+          bars: [
+            { start_sec: 25.6, end_sec: 28.8, chord: "Am7", reharm_chord: "Am9", note: "Mulai naik dinamika", not_angka: "" },
+            { start_sec: 28.8, end_sec: 32.0, chord: "G/B", reharm_chord: "Gadd9/B", note: "Bass naik A -> B -> C", not_angka: "" },
+            { start_sec: 32.0, end_sec: 35.2, chord: "C", reharm_chord: "Cmaj7", note: "", not_angka: "" },
+            { start_sec: 35.2, end_sec: 38.4, chord: "Dsus4", reharm_chord: "C/D", note: "Tahan 1 bar sebelum Chorus", not_angka: "" },
+          ],
+        },
+        {
+          name: "Chorus",
+          repeat: 2,
+          start_sec: 38.4,
+          end_sec: 51.2,
+          bars: [
+            { start_sec: 38.4, end_sec: 41.6, chord: "G", reharm_chord: "Gadd9", note: "Full band masuk", not_angka: "" },
+            { start_sec: 41.6, end_sec: 44.8, chord: "C", reharm_chord: "Cmaj7", note: "", not_angka: "" },
+            { start_sec: 44.8, end_sec: 48.0, chord: "Em7", reharm_chord: "Em9", note: "", not_angka: "" },
+            { start_sec: 48.0, end_sec: 51.2, chord: "D", reharm_chord: "Dsus4", note: "", not_angka: "" },
+          ],
+        },
+        {
+          name: "Bridge",
+          repeat: 1,
+          start_sec: 51.2,
+          end_sec: 64.0,
+          bars: [
+            { start_sec: 51.2, end_sec: 54.4, chord: "F#m7b5", reharm_chord: "F#m7b5", note: "Secondary ii-V menuju vi", not_angka: "" },
+            { start_sec: 54.4, end_sec: 57.6, chord: "B7", reharm_chord: "B7b9", note: "Tensi dominan kuat", not_angka: "" },
+            { start_sec: 57.6, end_sec: 60.8, chord: "Em7", reharm_chord: "Em9", note: "", not_angka: "" },
+            { start_sec: 60.8, end_sec: 64.0, chord: "C/D", reharm_chord: "D11", note: "Siap modulasi / balik Chorus", not_angka: "" },
+          ],
+        },
+      ],
+      arrangement_suggestions: {
+        passing_chords: [
+          {
+            location: "Chorus bar 1 -> bar 2 (G -> C)",
+            original_transition: "G -> C",
+            suggested_passing: "G -> G7/B -> Cmaj7",
+            explanation: "Tambahkan G7/B pada ketukan ke-4 bar pertama untuk tarikan bass B menuju C.",
+          },
+          {
+            location: "Pre-Chorus bar 3 -> bar 4 (C -> Dsus4)",
+            original_transition: "C -> Dsus4",
+            suggested_passing: "C -> C#dim7 -> Dsus4",
+            explanation: "C#dim7 sebagai chromatic passing chord memberi efek lift gospel/pop menjelang Chorus.",
+          },
+        ],
+        voicing_substitutions: [
+          {
+            original: "G",
+            suggested: "Gadd9",
+            keyboard_voicing: "LH: G-D | RH: A-B-D-G",
+            context: "Memberi ruang akustik bersih saat piano mengiringi vokal utama.",
+          },
+          {
+            original: "C",
+            suggested: "Cmaj9",
+            keyboard_voicing: "LH: C-G | RH: B-D-E-G",
+            context: "Lebih modern dan lembut dibanding triad C polos di posisi akar.",
+          },
+          {
+            original: "Dsus4",
+            suggested: "C/D",
+            keyboard_voicing: "LH: D-A | RH: C-E-G",
+            context: "Slash chord IV/V menciptakan nuansa D11 yang menggantung halus menuju G.",
+          },
+        ],
+        modulation_options: [
+          {
+            target_key: "A major",
+            semitone_shift: 2,
+            pivot_progression: "C/D -> D/E -> E7sus4 -> Aadd9",
+            placement_tip: "Paling efektif setelah Bridge bar terakhir sebelum masuk Chorus klimaks.",
+          },
+          {
+            target_key: "Ab major",
+            semitone_shift: 1,
+            pivot_progression: "C/D -> Db/Eb -> Eb7sus4 -> Abadd9",
+            placement_tip: "Overtone setengah nada (+1) terasa dramatis namun tetap nyaman di rentang vokal tinggi.",
+          },
+        ],
+        medley_transitions: [
+          {
+            target_feel: "Medley ke lagu ballad di D major (V)",
+            bridge_progression: "Em7 -> Cmaj7 -> G/B -> A7sus4 -> D",
+            target_key_suggestion: "D major",
+            tip: "Gunakan G/B lalu A7sus4 sebagai pivot ii-V di kunci tujuan D major.",
+          },
+          {
+            target_feel: "Medley ke lagu upbeat di G major",
+            bridge_progression: "C -> D/F# -> Em7 -> C/D (drum build 2 bar)",
+            target_key_suggestion: "G major",
+            tip: "Kunci bass di nada D pada 2 bar terakhir sambil hi-hat mengantar tempo baru.",
+          },
+        ],
+      },
+    },
+    warnings: [],
+    privacy_audit: {
+      lyrics_sent_to_ai: false,
+      ai_payload_fields: ["bpm", "detected_key", "time_signature", "chord_timeline"],
+    },
+  };
+}
+
+/** Open any YouTube URL directly in standalone web mode (GitHub Pages) without needing FastAPI. */
+async function loadYouTubeStandalone(url) {
+  const videoId = extractYouTubeVideoId(url);
+  if (!videoId) {
+    renderNotices([
+      {
+        error: true,
+        text: "URL YouTube tidak valid. Gunakan format https://www.youtube.com/watch?v=... atau https://youtu.be/...",
+      },
+    ]);
+    return;
+  }
+
+  let title = `Lagu YouTube (${videoId})`;
+  let channel = "YouTube";
+  try {
+    const oRes = await fetch(
+      `https://noembed.com/embed?url=https://www.youtube.com/watch?v=${videoId}`
+    );
+    if (oRes.ok) {
+      const meta = await oRes.json();
+      if (meta.title) title = meta.title;
+      if (meta.author_name) channel = meta.author_name;
+    }
+  } catch {
+    // Fallback title is fine if offline or blocked
+  }
+
+  const starterTimeline = [
+    { start_sec: 0.0, end_sec: 4.0, chord: "C", bar: 1, beat: 1, confidence: 1.0 },
+    { start_sec: 4.0, end_sec: 8.0, chord: "G/B", bar: 2, beat: 1, confidence: 1.0 },
+    { start_sec: 8.0, end_sec: 12.0, chord: "Am7", bar: 3, beat: 1, confidence: 1.0 },
+    { start_sec: 12.0, end_sec: 16.0, chord: "F", bar: 4, beat: 1, confidence: 1.0 },
+  ];
+  const analysis = {
+    bpm: 80.0,
+    detected_key: "C major",
+    time_signature: "4/4",
+    duration_sec: 180.0,
+    detector_backend: "web-standalone",
+    raw_chord_count: starterTimeline.length,
+    chord_timeline: starterTimeline,
+  };
+
+  const session = {
+    video: {
+      video_id: videoId,
+      title,
+      duration: 180.0,
+      channel,
+      thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      cached_audio: false,
+    },
+    analysis,
+    arrangement: {
+      ai_mode: "web_standalone",
+      ai_notice:
+        "Mode Web Mandiri (GitHub Pages): Video YouTube langsung dimuat. Anda bisa langsung edit chord, atur pengulangan Verse/Chorus, transpose, tulis lirik & not angka, atau tempel JSON dari Antigravity/Claude. Untuk ekstraksi chord otomatis dari audio, jalankan server lokal start.ps1 di laptop.",
+      free_chat_prompt: buildFreeChatPromptLocal(analysis),
+      cleaned_key: "C major",
+      harmony_notes:
+        "Ruang kerja siap digunakan di browser. Aktifkan 'Edit Chord & Struktur' untuk menyesuaikan chord atau gunakan Bridge Antigravity / Claude (Gratis).",
+      sections: [
+        {
+          name: "Intro",
+          repeat: 1,
+          start_sec: 0.0,
+          end_sec: 16.0,
+          bars: [
+            { start_sec: 0.0, end_sec: 4.0, chord: "C", reharm_chord: "Cadd9", note: "", not_angka: "" },
+            { start_sec: 4.0, end_sec: 8.0, chord: "G/B", reharm_chord: "G/B", note: "", not_angka: "" },
+            { start_sec: 8.0, end_sec: 12.0, chord: "Am7", reharm_chord: "Am9", note: "", not_angka: "" },
+            { start_sec: 12.0, end_sec: 16.0, chord: "F", reharm_chord: "Fmaj7", note: "", not_angka: "" },
+          ],
+        },
+        {
+          name: "Verse 1",
+          repeat: 2,
+          start_sec: 16.0,
+          end_sec: 32.0,
+          bars: [
+            { start_sec: 16.0, end_sec: 20.0, chord: "C", reharm_chord: "Cadd9", note: "", not_angka: "" },
+            { start_sec: 20.0, end_sec: 24.0, chord: "G/B", reharm_chord: "G/B", note: "", not_angka: "" },
+            { start_sec: 24.0, end_sec: 28.0, chord: "Am7", reharm_chord: "Am9", note: "", not_angka: "" },
+            { start_sec: 28.0, end_sec: 32.0, chord: "F", reharm_chord: "Fmaj7", note: "", not_angka: "" },
+          ],
+        },
+        {
+          name: "Chorus",
+          repeat: 2,
+          start_sec: 32.0,
+          end_sec: 48.0,
+          bars: [
+            { start_sec: 32.0, end_sec: 36.0, chord: "F", reharm_chord: "Fmaj7", note: "", not_angka: "" },
+            { start_sec: 36.0, end_sec: 40.0, chord: "G", reharm_chord: "F/G", note: "", not_angka: "" },
+            { start_sec: 40.0, end_sec: 44.0, chord: "Em7", reharm_chord: "Em9", note: "", not_angka: "" },
+            { start_sec: 44.0, end_sec: 48.0, chord: "Am7", reharm_chord: "Am9", note: "", not_angka: "" },
+          ],
+        },
+      ],
+      arrangement_suggestions: {
+        passing_chords: [
+          {
+            location: "Transisi I -> vi",
+            original_transition: "C -> Am7",
+            suggested_passing: "C -> G/B -> Am7",
+            explanation: "Bass turun melangkah C -> B -> A memperhalus perpindahan ke vi.",
+          },
+        ],
+        voicing_substitutions: [
+          {
+            original: "C",
+            suggested: "Cadd9",
+            keyboard_voicing: "LH: C-G | RH: D-E-G",
+            context: "Voicing piano modern untuk mengiringi vokal.",
+          },
+        ],
+        modulation_options: [
+          {
+            target_key: "D major",
+            semitone_shift: 2,
+            pivot_progression: "G/A -> A7sus4 -> Dadd9",
+            placement_tip: "Overtone +2 semitone untuk Chorus klimaks.",
+          },
+        ],
+        medley_transitions: [
+          {
+            target_feel: "Medley ke lagu bertempo sama",
+            bridge_progression: "Dm7 -> C/E -> F -> F/G",
+            target_key_suggestion: "C major atau G major",
+            tip: "Tahan bass V selama 2 bar sebelum masuk lagu berikutnya.",
+          },
+        ],
+      },
+    },
+    warnings: [],
+    privacy_audit: {
+      lyrics_sent_to_ai: false,
+      ai_payload_fields: ["bpm", "detected_key", "time_signature", "chord_timeline"],
+    },
+  };
+
+  loadSession(session);
+  showToast("Video YouTube dimuat di Mode Web Mandiri.");
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  els.toast.textContent = msg;
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 2600);
+}
+
+function getSourceKey() {
+  if (!state.session) return "C major";
+  return (
+    state.session.arrangement?.cleaned_key ||
+    state.session.analysis?.detected_key ||
+    "C major"
+  );
+}
+
+function getActiveKey() {
+  if (state.targetKeyOverride) return state.targetKeyOverride;
+  return transposeKey(getSourceKey(), state.semitones);
+}
+
+function txChord(chord) {
+  return transposeChord(chord, state.semitones, { targetKey: getActiveKey() });
+}
+
+function txToSourceKey(chordInActiveKey) {
+  if (!chordInActiveKey) return "";
+  if (state.semitones === 0) return chordInActiveKey.trim();
+  return transposeChord(chordInActiveKey.trim(), -state.semitones, {
+    targetKey: getSourceKey(),
+  });
+}
+
+function txProg(text) {
+  return transposeProgressionText(text, state.semitones, { targetKey: getActiveKey() });
+}
+
+function getVideoStorageId() {
+  return state.session?.video?.video_id || "sample_workspace";
+}
+
+function getStorageKey() {
+  return `${STORAGE_PREFIX}${getVideoStorageId()}`;
+}
+
+function getArrangementStorageKey() {
+  return `${ARRANGEMENT_STORAGE_PREFIX}${getVideoStorageId()}`;
+}
+
+function getCustomSectionsStorageKey() {
+  return `${CUSTOM_SECTIONS_STORAGE_PREFIX}${getVideoStorageId()}`;
+}
+
+function switchTab(target) {
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    const active = b.dataset.tab === target;
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    const active = panel.id === `tab-panel-${target}`;
+    panel.hidden = !active;
+    panel.classList.toggle("is-active", active);
+  });
+}
+
+function ensureSectionDefaults(sections) {
+  return (sections || []).map((sec) => ({
+    ...sec,
+    repeat: Math.max(1, Math.min(8, Number(sec.repeat) || 1)),
+    bars: (sec.bars || []).map((b) => ({
+      start_sec: Number(b.start_sec) || 0,
+      end_sec: Number(b.end_sec) || 0,
+      chord: b.chord || "C",
+      reharm_chord: b.reharm_chord || b.chord || "C",
+      note: b.note || "",
+      not_angka: b.not_angka || "",
+    })),
+  }));
+}
+
+function saveCustomSections() {
+  if (!state.session) return;
+  state.hasCustomEdits = true;
+  els.resetEditsBtn.hidden = false;
+  try {
+    localStorage.setItem(
+      getCustomSectionsStorageKey(),
+      JSON.stringify(state.session.arrangement.sections)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function restoreCustomSections() {
+  if (!state.session) return;
+  state.hasCustomEdits = false;
+  try {
+    const saved = localStorage.getItem(getCustomSectionsStorageKey());
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        state.session.arrangement.sections = ensureSectionDefaults(parsed);
+        state.hasCustomEdits = true;
+      }
+    }
+  } catch {
+    // Ignore malformed saved state
+  }
+  els.resetEditsBtn.hidden = !state.hasCustomEdits;
+}
+
+/* ---------- Hydrate Not Angka Keypad Buttons with Crisp SVG Slashes ---------- */
+
+function hydrateNotAngkaKeypad() {
+  if (!els.naKeypad) return;
+  els.naKeypad.querySelectorAll(".na-key-render").forEach((btn) => {
+    const notation = btn.dataset.na;
+    if (notation) {
+      btn.innerHTML = renderNotAngkaHtml(notation);
+    }
+  });
+}
+
+function insertAtCursor(textarea, text) {
+  if (!textarea) return;
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? textarea.value.length;
+  const before = textarea.value.slice(0, start);
+  const after = textarea.value.slice(end);
+  textarea.value = before + text + after;
+  const newPos = text === "[]" ? start + 1 : start + text.length;
+  textarea.focus();
+  textarea.setSelectionRange(newPos, newPos);
+  saveLocalChordPro();
+  renderChordProPreview();
+}
+
+/* ---------- Notices ---------- */
+
+function renderNotices(items = []) {
+  els.noticesStack.innerHTML = "";
+  const valid = items.filter((item) => item && item.text);
+  if (!valid.length) {
+    els.noticesStack.hidden = true;
+    return;
+  }
+  els.noticesStack.hidden = false;
+  for (const item of valid) {
+    const div = document.createElement("div");
+    div.className = `notice-bar${item.error ? " is-error" : ""}`;
+    div.textContent = item.text;
+    els.noticesStack.appendChild(div);
+  }
+}
+
+/* ---------- Health Check (Hybrid Local Backend vs GitHub Pages Standalone) ---------- */
+
+async function checkBackendHealth() {
+  if (API_BASE === null) {
+    state.backendOnline = false;
+    els.envBadge.textContent = "Web Mandiri · Gratis (Antigravity / Claude)";
+    els.analyzeBtn.textContent = "Muat Video";
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/api/health`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    state.backendOnline = true;
+    const env = data.environment || {};
+    const aiText = data.claude_api_configured
+      ? "Claude API"
+      : "Gratis · Antigravity / Claude";
+    els.envBadge.textContent = `${data.detector_backend || "librosa"} · ${aiText}`;
+    els.analyzeBtn.textContent = "Analisis";
+
+    if (env.ffmpeg_warning) {
+      renderNotices([{ text: env.ffmpeg_warning }]);
+    }
+  } catch {
+    state.backendOnline = false;
+    els.envBadge.textContent = "Web Mandiri · Gratis (Antigravity / Claude)";
+    els.analyzeBtn.textContent = "Muat Video";
+  }
+}
+
+/* ---------- YouTube IFrame Player API ---------- */
+
+function loadYouTubeIframeAPI() {
+  if (window.YT && window.YT.Player) {
+    state.ytApiReady = true;
+    return;
+  }
+  const tag = document.createElement("script");
+  tag.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(tag);
+
+  window.onYouTubeIframeAPIReady = () => {
+    state.ytApiReady = true;
+    if (state.pendingVideoId) {
+      mountYouTubePlayer(state.pendingVideoId);
+      state.pendingVideoId = null;
+    }
+  };
+}
+
+function mountYouTubePlayer(videoId) {
+  if (!videoId) {
+    els.playerEmptyState.hidden = false;
+    els.playerEmptyState.innerHTML =
+      "<p>Mode contoh aktif. Tempel URL YouTube di bilah atas untuk memutar dan menyinkronkan video asli.</p>";
+    els.playerBackBtn.disabled = true;
+    els.playerPlayBtn.disabled = true;
+    els.playerFwdBtn.disabled = true;
+    return;
+  }
+  els.playerEmptyState.hidden = true;
+  els.playerBackBtn.disabled = false;
+  els.playerPlayBtn.disabled = false;
+  els.playerFwdBtn.disabled = false;
+
+  if (!state.ytApiReady || !window.YT || !window.YT.Player) {
+    state.pendingVideoId = videoId;
+    return;
+  }
+
+  if (state.ytPlayer && typeof state.ytPlayer.cueVideoById === "function") {
+    state.ytPlayer.cueVideoById(videoId);
+    return;
+  }
+
+  state.ytPlayer = new window.YT.Player("yt-player-mount", {
+    videoId,
+    playerVars: {
+      rel: 0,
+      modestbranding: 1,
+      playsinline: 1,
+    },
+    events: {
+      onReady: () => {
+        startPlayheadSync();
+      },
+      onStateChange: (event) => {
+        const playing = event.data === window.YT.PlayerState.PLAYING;
+        els.playerPlayBtn.textContent = playing ? "Jeda" : "Putar";
+      },
+    },
+  });
+}
+
+function seekToTime(seconds, autoPlay = true) {
+  const target = Math.max(0, Number(seconds) || 0);
+  if (state.ytPlayer && typeof state.ytPlayer.seekTo === "function") {
+    state.ytPlayer.seekTo(target, true);
+    if (autoPlay && typeof state.ytPlayer.playVideo === "function") {
+      state.ytPlayer.playVideo();
+    }
+  }
+  syncActiveChordAtTime(target, false);
+}
+
+function startPlayheadSync() {
+  if (state.playheadTimer) clearInterval(state.playheadTimer);
+  state.playheadTimer = setInterval(() => {
+    if (!state.ytPlayer || typeof state.ytPlayer.getCurrentTime !== "function") return;
+    const current = Number(state.ytPlayer.getCurrentTime()) || 0;
+    const duration =
+      Number(state.ytPlayer.getDuration?.()) ||
+      Number(state.session?.video?.duration) ||
+      0;
+    els.playerTimeReadout.textContent = `${formatTime(current)} / ${formatTime(duration)}`;
+    syncActiveChordAtTime(current, state.autoScroll);
+  }, 150);
+}
+
+function syncActiveChordAtTime(currentSec, shouldScroll) {
+  if (!state.session) return;
+  const sections = state.session.arrangement?.sections || [];
+  let foundBarKey = null;
+  let foundSecIdx = -1;
+  let activeChordLabel = "—";
+
+  for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+    const sec = sections[sIdx];
+    const bars = sec.bars || [];
+    for (let bIdx = 0; bIdx < bars.length; bIdx++) {
+      const bar = bars[bIdx];
+      if (currentSec >= bar.start_sec && currentSec < bar.end_sec) {
+        foundBarKey = `${sIdx}-${bIdx}`;
+        foundSecIdx = sIdx;
+        const chosen =
+          state.chordMode === "reharm" && bar.reharm_chord ? bar.reharm_chord : bar.chord;
+        activeChordLabel = txChord(chosen);
+        break;
+      }
+    }
+    if (foundBarKey) break;
+  }
+
+  els.kpiLiveChord.textContent = activeChordLabel;
+
+  if (foundBarKey !== state.activeBarKey) {
+    if (state.activeBarKey) {
+      const prevEl = els.chordSectionsContainer.querySelector(
+        `.chord-cell[data-bar-key="${state.activeBarKey}"]`
+      );
+      if (prevEl) prevEl.classList.remove("is-playing");
+    }
+    state.activeBarKey = foundBarKey;
+    if (foundBarKey) {
+      const nextEl = els.chordSectionsContainer.querySelector(
+        `.chord-cell[data-bar-key="${foundBarKey}"]`
+      );
+      if (nextEl) {
+        nextEl.classList.add("is-playing");
+        if (shouldScroll) {
+          nextEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      }
+    }
+  }
+
+  if (foundSecIdx !== state.activeSectionIndex) {
+    state.activeSectionIndex = foundSecIdx;
+    const jumpItems = els.sectionJumpList.querySelectorAll(".section-jump-item");
+    jumpItems.forEach((btn, idx) => {
+      btn.classList.toggle("is-active", idx === foundSecIdx);
+    });
+  }
+
+  const rawRows = els.rawTimelineTbody.querySelectorAll("tr[data-start]");
+  rawRows.forEach((row) => {
+    const st = Number(row.dataset.start);
+    const en = Number(row.dataset.end);
+    row.classList.toggle("is-playing", currentSec >= st && currentSec < en);
+  });
+}
+
+/* ---------- Progress UI ---------- */
+
+function updateProgressUI(job) {
+  els.progressPanel.hidden = false;
+  const stageIdx = Number(job.stage_index) || 0;
+  const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
+
+  els.progressFill.style.width = `${pct}%`;
+  els.progressPercent.textContent = `${pct}%`;
+  els.progressMessage.textContent = job.message || "Memproses...";
+
+  els.progressPanel.querySelectorAll(".progress-step").forEach((stepEl) => {
+    const num = Number(stepEl.dataset.step);
+    stepEl.classList.toggle("is-done", stageIdx > num);
+    stepEl.classList.toggle("is-active", stageIdx === num);
+  });
+}
+
+function setAnalyzingBusy(busy) {
+  els.analyzeBtn.disabled = busy;
+  els.loadSampleBtn.disabled = busy;
+  els.ytUrlInput.disabled = busy;
+  els.analyzeBtn.textContent = busy
+    ? "Memproses..."
+    : state.backendOnline
+      ? "Analisis"
+      : "Muat Video";
+}
+
+/* ---------- Analysis Job Polling (Local Backend) or Direct Load (GitHub Pages) ---------- */
+
+async function startYoutubeAnalysis(url, useCache) {
+  if (!state.backendOnline || API_BASE === null) {
+    await loadYouTubeStandalone(url);
+    return;
+  }
+
+  clearInterval(state.pollTimer);
+  setAnalyzingBusy(true);
+  renderNotices([]);
+  updateProgressUI({ stage_index: 1, progress: 5, message: "Mengirim permintaan analisis..." });
+
+  try {
+    const res = await fetch(`${API_BASE}/api/analyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, use_cache: useCache }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || `Gagal memulai analisis (HTTP ${res.status})`);
+    }
+
+    const jobId = data.job_id;
+    state.pollTimer = setInterval(async () => {
+      try {
+        const jRes = await fetch(`${API_BASE}/api/jobs/${jobId}`);
+        const job = await jRes.json();
+        if (!jRes.ok) {
+          throw new Error(job.detail || "Gagal membaca status job.");
+        }
+
+        if (job.status === "completed" && job.result) {
+          clearInterval(state.pollTimer);
+          updateProgressUI({ stage_index: 4, progress: 100, message: "Analisis selesai." });
+          setTimeout(() => {
+            els.progressPanel.hidden = true;
+          }, 800);
+          setAnalyzingBusy(false);
+          loadSession(job.result);
+          showToast("Analisis chord selesai.");
+        } else if (job.status === "error") {
+          clearInterval(state.pollTimer);
+          els.progressPanel.hidden = true;
+          setAnalyzingBusy(false);
+          renderNotices([{ error: true, text: job.error || job.message || "Analisis gagal." }]);
+        } else {
+          updateProgressUI(job);
+        }
+      } catch (pollErr) {
+        clearInterval(state.pollTimer);
+        els.progressPanel.hidden = true;
+        setAnalyzingBusy(false);
+        renderNotices([{ error: true, text: pollErr.message || "Koneksi polling terputus." }]);
+      }
+    }, 900);
+  } catch (err) {
+    els.progressPanel.hidden = true;
+    setAnalyzingBusy(false);
+    renderNotices([{ error: true, text: err.message || "Gagal memulai analisis." }]);
+  }
+}
+
+async function loadSampleSession(silent = false) {
+  setAnalyzingBusy(true);
+  try {
+    let data = null;
+    if (state.backendOnline && API_BASE !== null) {
+      try {
+        const res = await fetch(`${API_BASE}/api/sample-session`);
+        if (res.ok) {
+          data = await res.json();
+          if (data.arrangement?.sections?.[0]?.bars?.[0]) {
+            data.arrangement.sections[0].bars[0].not_angka = "0 3 4/ 5";
+            data.arrangement.sections[0].bars[1].not_angka = "5 4 3 2";
+            data.arrangement.sections[0].bars[2].not_angka = "1 7, 6, 7\\";
+            data.arrangement.sections[0].bars[3].not_angka = "1 . . 0";
+            data.arrangement.sections[1].repeat = 2;
+            data.arrangement.sections[3].repeat = 2;
+          }
+        }
+      } catch {
+        data = null;
+      }
+    }
+    if (!data) {
+      data = buildStandaloneSampleSession();
+    }
+    loadSession(data);
+    if (!silent) {
+      showToast("Sesi contoh dimuat.");
+    }
+  } finally {
+    setAnalyzingBusy(false);
+  }
+}
+
+/* ---------- Populate Target Key Dropdown ---------- */
+
+function populateTargetKeySelect() {
+  const sourceKey = getSourceKey();
+  const parsed = parseKey(sourceKey);
+  const mode = parsed ? parsed.mode : "major";
+  const activeKey = getActiveKey();
+  const activeParsed = parseKey(activeKey);
+
+  els.targetKeySelect.innerHTML = "";
+  for (const opt of KEY_OPTIONS) {
+    const optionEl = document.createElement("option");
+    const fullKey = `${opt.value} ${mode}`;
+    optionEl.value = fullKey;
+    optionEl.textContent = mode === "minor" ? `${opt.label} minor` : `${opt.label} major`;
+    if (activeParsed && opt.pc === activeParsed.pc) {
+      optionEl.selected = true;
+    }
+    els.targetKeySelect.appendChild(optionEl);
+  }
+}
+
+/* ---------- Session Rendering ---------- */
+
+function loadSession(sessionData) {
+  sessionData.arrangement.sections = ensureSectionDefaults(sessionData.arrangement?.sections);
+  state.session = sessionData;
+  state.originalSectionsSnapshot = deepClone(sessionData.arrangement.sections);
+  state.semitones = 0;
+  state.targetKeyOverride = null;
+  state.activeBarKey = null;
+  state.activeSectionIndex = -1;
+
+  const { video, analysis, arrangement, warnings = [] } = sessionData;
+
+  els.transposeDownBtn.disabled = false;
+  els.transposeUpBtn.disabled = false;
+  els.transposeResetBtn.disabled = false;
+  els.targetKeySelect.disabled = false;
+  els.copySheetBtn.disabled = false;
+  els.printSheetBtn.disabled = false;
+
+  els.songTitle.textContent = video.title || video.video_id;
+  const subParts = [];
+  if (video.channel) subParts.push(video.channel);
+  if (video.duration) subParts.push(formatTime(video.duration));
+  subParts.push(`Detektor: ${analysis.detector_backend}`);
+  if (state.backendOnline) {
+    subParts.push(video.cached_audio ? "Audio: cache lokal" : "Audio: baru diekstrak");
+  }
+  els.songSubline.textContent = subParts.join(" · ");
+
+  const noticeList = warnings.map((w) => ({ text: w }));
+  if (arrangement?.ai_notice) {
+    noticeList.push({ text: arrangement.ai_notice });
+  }
+  renderNotices(noticeList);
+
+  updateArrangementHeaderMeta();
+
+  if (els.bridgePromptTextarea) {
+    els.bridgePromptTextarea.value =
+      arrangement?.free_chat_prompt || buildFreeChatPromptLocal(analysis);
+  }
+
+  restoreSavedChatArrangement();
+  restoreCustomSections();
+
+  mountYouTubePlayer(video.video_id);
+  els.playerTimeReadout.textContent = `00:00 / ${formatTime(video.duration)}`;
+
+  loadLocalChordPro();
+  renderTransposedViews();
+}
+
+function updateArrangementHeaderMeta() {
+  const arrangement = state.session?.arrangement;
+  const mode = arrangement?.ai_mode || "free_local";
+  if (mode === "antigravity_claude_chat") {
+    els.aiModePill.textContent = "Antigravity / Claude";
+    els.aiModePill.className = "status-pill status-positive";
+  } else if (mode === "claude_api") {
+    els.aiModePill.textContent = "Claude API";
+    els.aiModePill.className = "status-pill status-positive";
+  } else if (mode === "web_standalone") {
+    els.aiModePill.textContent = "Gratis · Web Mandiri";
+    els.aiModePill.className = "status-pill status-positive";
+  } else if (mode === "sample") {
+    els.aiModePill.textContent = "Gratis · Contoh";
+    els.aiModePill.className = "status-pill status-neutral";
+  } else {
+    els.aiModePill.textContent = "Gratis · Lokal";
+    els.aiModePill.className = "status-pill status-positive";
+  }
+  els.harmonyNotesText.textContent =
+    arrangement?.harmony_notes ||
+    "Analisis harmonik selesai secara lokal tanpa mengirim teks lirik ke API eksternal.";
+}
+
+function restoreSavedChatArrangement() {
+  if (!state.session) return;
+  try {
+    const saved = localStorage.getItem(getArrangementStorageKey());
+    if (!saved) {
+      if (els.bridgeJsonInput) els.bridgeJsonInput.value = "";
+      if (els.bridgeStatusText) {
+        els.bridgeStatusText.textContent =
+          "Hasil yang diterapkan otomatis tersimpan di localStorage browser.";
+      }
+      return;
+    }
+    const parsed = JSON.parse(saved);
+    if (parsed && Array.isArray(parsed.sections) && parsed.sections.length > 0) {
+      const promptBackup = state.session.arrangement?.free_chat_prompt || "";
+      parsed.sections = ensureSectionDefaults(parsed.sections);
+      state.session.arrangement = { ...parsed, free_chat_prompt: promptBackup };
+      state.originalSectionsSnapshot = deepClone(parsed.sections);
+      if (els.bridgeJsonInput) {
+        els.bridgeJsonInput.value = JSON.stringify(parsed, null, 2);
+      }
+      if (els.bridgeStatusText) {
+        els.bridgeStatusText.textContent = "Aransemen Antigravity / Claude dimuat dari localStorage.";
+      }
+      updateArrangementHeaderMeta();
+    }
+  } catch {
+    // Ignore malformed storage entry
+  }
+}
+
+async function applyPastedAiJson() {
+  if (!state.session) {
+    showToast("Muat lagu atau contoh terlebih dahulu.");
+    return;
+  }
+  const raw = (els.bridgeJsonInput?.value || "").trim();
+  if (!raw) {
+    showToast("Tempel JSON hasil dari Antigravity atau Claude terlebih dahulu.");
+    return;
+  }
+
+  try {
+    let normalized = null;
+    if (state.backendOnline && API_BASE !== null) {
+      try {
+        const res = await fetch(`${API_BASE}/api/import-arrangement`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            raw_json: raw,
+            fallback_key: getSourceKey(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || `JSON tidak valid (HTTP ${res.status})`);
+        }
+        normalized = data.arrangement;
+      } catch (apiErr) {
+        // Fallback to pure client-side parser if network fails
+        normalized = parseAndValidateArrangementJsonLocal(raw, getSourceKey());
+        if (!normalized) throw apiErr;
+      }
+    } else {
+      // 100% client-side validation on GitHub Pages
+      normalized = parseAndValidateArrangementJsonLocal(raw, getSourceKey());
+    }
+
+    const promptBackup = state.session.arrangement?.free_chat_prompt || "";
+    normalized.sections = ensureSectionDefaults(normalized.sections);
+    state.session.arrangement = {
+      ...normalized,
+      free_chat_prompt: promptBackup,
+    };
+    state.originalSectionsSnapshot = deepClone(normalized.sections);
+    state.semitones = 0;
+    state.targetKeyOverride = null;
+    try {
+      localStorage.setItem(getArrangementStorageKey(), JSON.stringify(normalized));
+      localStorage.removeItem(getCustomSectionsStorageKey());
+    } catch {
+      // Ignore storage quota
+    }
+    state.hasCustomEdits = false;
+    els.resetEditsBtn.hidden = true;
+    if (els.bridgeStatusText) {
+      els.bridgeStatusText.textContent = "Aransemen AI berhasil diterapkan dan disimpan lokal.";
+    }
+    updateArrangementHeaderMeta();
+    renderTransposedViews();
+    switchTab("chords");
+    showToast("Aransemen Antigravity / Claude diterapkan ke Chord Grid.");
+  } catch (err) {
+    if (els.bridgeStatusText) {
+      els.bridgeStatusText.textContent = `Gagal menerapkan JSON: ${err.message}`;
+    }
+    showToast(`JSON gagal diproses: ${err.message}`);
+  }
+}
+
+function renderTransposedViews() {
+  if (!state.session) return;
+
+  const sourceKey = getSourceKey();
+  const activeKey = getActiveKey();
+  const analysis = state.session.analysis;
+
+  const sign = state.semitones > 0 ? "+" : "";
+  els.semitoneReadout.textContent = `${sign}${state.semitones} st`;
+  populateTargetKeySelect();
+
+  els.kpiOrigKey.textContent = sourceKey;
+  els.kpiActiveKey.textContent = activeKey;
+  els.kpiBpm.textContent = `${Math.round(analysis.bpm)} BPM`;
+  els.kpiMeter.textContent = analysis.time_signature || "4/4";
+  els.chordproKeyBadge.textContent = `Do = ${activeKey} (${sign}${state.semitones} st)`;
+
+  renderSongRoadmap();
+  renderSectionJumpNav();
+  renderChordGrid();
+  renderArrangementSuggestions();
+  renderRawTimelineTable();
+  renderChordProPreview();
+}
+
+/* ---------- Song Roadmap Strip ---------- */
+
+function renderSongRoadmap() {
+  const sections = state.session?.arrangement?.sections || [];
+  if (!sections.length) {
+    els.songRoadmapBar.hidden = true;
+    return;
+  }
+  els.songRoadmapBar.hidden = false;
+  els.songRoadmapItems.innerHTML = "";
+
+  sections.forEach((sec, idx) => {
+    if (idx > 0) {
+      const arrow = document.createElement("span");
+      arrow.className = "roadmap-arrow";
+      arrow.textContent = "→";
+      els.songRoadmapItems.appendChild(arrow);
+    }
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "roadmap-chip";
+    chip.innerHTML = `<span>${escapeHtml(sec.name)}</span><span class="roadmap-chip-repeat">${sec.repeat || 1}x</span>`;
+    chip.addEventListener("click", () => {
+      const el = document.getElementById(`chord-section-${idx}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (sec.start_sec !== undefined) seekToTime(sec.start_sec, false);
+    });
+    els.songRoadmapItems.appendChild(chip);
+  });
+}
+
+function renderSectionJumpNav() {
+  const sections = state.session?.arrangement?.sections || [];
+  const totalPasses = sections.reduce((acc, s) => acc + (Number(s.repeat) || 1), 0);
+  els.sectionCountMeta.textContent = `${sections.length} bagian · ${totalPasses} putaran`;
+  els.sectionJumpList.innerHTML = "";
+
+  if (!sections.length) {
+    els.sectionJumpList.innerHTML = `<p class="empty-copy">Belum ada bagian lagu terdeteksi.</p>`;
+    return;
+  }
+
+  sections.forEach((sec, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `section-jump-item${idx === state.activeSectionIndex ? " is-active" : ""}`;
+    btn.innerHTML = `
+      <span>${escapeHtml(sec.name)} <strong class="roadmap-chip-repeat">${sec.repeat || 1}x</strong></span>
+      <span class="section-jump-time mono num">${formatTime(sec.start_sec)}</span>
+    `;
+    btn.addEventListener("click", () => {
+      seekToTime(sec.start_sec, true);
+      const secEl = document.getElementById(`chord-section-${idx}`);
+      if (secEl) secEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    els.sectionJumpList.appendChild(btn);
+  });
+}
+
+/* ---------- Section & Bar Mutation Helpers ---------- */
+
+function updateSectionRepeat(sIdx, delta) {
+  const sections = state.session?.arrangement?.sections;
+  if (!sections || !sections[sIdx]) return;
+  const current = Number(sections[sIdx].repeat) || 1;
+  sections[sIdx].repeat = Math.max(1, Math.min(8, current + delta));
+  saveCustomSections();
+  renderTransposedViews();
+}
+
+function moveSection(sIdx, dir) {
+  const sections = state.session?.arrangement?.sections;
+  if (!sections) return;
+  const target = sIdx + dir;
+  if (target < 0 || target >= sections.length) return;
+  const [moved] = sections.splice(sIdx, 1);
+  sections.splice(target, 0, moved);
+  saveCustomSections();
+  renderTransposedViews();
+}
+
+function duplicateSection(sIdx) {
+  const sections = state.session?.arrangement?.sections;
+  if (!sections || !sections[sIdx]) return;
+  const copy = deepClone(sections[sIdx]);
+  copy.name = `${copy.name} (Salinan)`;
+  sections.splice(sIdx + 1, 0, copy);
+  saveCustomSections();
+  renderTransposedViews();
+  showToast(`Bagian "${sections[sIdx].name}" diduplikasi.`);
+}
+
+function deleteSection(sIdx) {
+  const sections = state.session?.arrangement?.sections;
+  if (!sections || sections.length <= 1) {
+    showToast("Minimal harus tersisa 1 bagian lagu.");
+    return;
+  }
+  const removed = sections.splice(sIdx, 1)[0];
+  saveCustomSections();
+  renderTransposedViews();
+  showToast(`Bagian "${removed.name}" dihapus.`);
+}
+
+function addBarToSection(sIdx) {
+  const sections = state.session?.arrangement?.sections;
+  if (!sections || !sections[sIdx]) return;
+  const sec = sections[sIdx];
+  const lastBar = sec.bars[sec.bars.length - 1];
+  const startSec = lastBar ? lastBar.end_sec : sec.start_sec || 0;
+  const barDur =
+    lastBar && lastBar.end_sec > lastBar.start_sec ? lastBar.end_sec - lastBar.start_sec : 3.2;
+  const defaultChord = lastBar ? lastBar.chord : getSourceKey().split(" ")[0] || "C";
+  sec.bars.push({
+    start_sec: round2(startSec),
+    end_sec: round2(startSec + barDur),
+    chord: defaultChord,
+    reharm_chord: defaultChord,
+    note: "",
+    not_angka: "",
+  });
+  sec.end_sec = round2(startSec + barDur);
+  saveCustomSections();
+  renderTransposedViews();
+  openBarEditor(sIdx, sec.bars.length - 1);
+}
+
+/* ---------- Bar Editor Dialog ---------- */
+
+function openBarEditor(sIdx, bIdx) {
+  const sec = state.session?.arrangement?.sections?.[sIdx];
+  const bar = sec?.bars?.[bIdx];
+  if (!sec || !bar) return;
+
+  state.editingTarget = { sIdx, bIdx };
+  els.barEditorContext.textContent = `${sec.name} · Bar ${bIdx + 1} (${formatTime(bar.start_sec)})`;
+  els.editBarChord.value = txChord(bar.chord);
+  els.editBarReharm.value = txChord(bar.reharm_chord || bar.chord);
+  els.editBarNotAngka.value = bar.not_angka || "";
+  els.editBarNote.value = bar.note || "";
+  updateBarDialogNaPreview();
+
+  if (typeof els.barEditorDialog.showModal === "function") {
+    els.barEditorDialog.showModal();
+  } else {
+    els.barEditorDialog.setAttribute("open", "true");
+  }
+  els.editBarChord.focus();
+  els.editBarChord.select();
+}
+
+function updateBarDialogNaPreview() {
+  const val = els.editBarNotAngka.value.trim();
+  els.editBarNaPreview.innerHTML = val
+    ? renderNotAngkaHtml(val)
+    : `<span class="empty-copy">Belum ada not angka</span>`;
+}
+
+function saveBarEditorChanges() {
+  if (!state.editingTarget || !state.session) return;
+  const { sIdx, bIdx } = state.editingTarget;
+  const bar = state.session.arrangement?.sections?.[sIdx]?.bars?.[bIdx];
+  if (!bar) return;
+
+  const newChordInput = els.editBarChord.value.trim();
+  if (!newChordInput) return;
+
+  const newReharmInput = els.editBarReharm.value.trim() || newChordInput;
+  bar.chord = txToSourceKey(newChordInput);
+  bar.reharm_chord = txToSourceKey(newReharmInput);
+  bar.not_angka = els.editBarNotAngka.value.trim();
+  bar.note = els.editBarNote.value.trim();
+
+  saveCustomSections();
+  closeBarEditor();
+  renderTransposedViews();
+  showToast("Perubahan bar disimpan.");
+}
+
+function deleteEditingBar() {
+  if (!state.editingTarget || !state.session) return;
+  const { sIdx, bIdx } = state.editingTarget;
+  const sec = state.session.arrangement?.sections?.[sIdx];
+  if (!sec || sec.bars.length <= 1) {
+    showToast("Minimal harus tersisa 1 bar di dalam bagian.");
+    return;
+  }
+  sec.bars.splice(bIdx, 1);
+  saveCustomSections();
+  closeBarEditor();
+  renderTransposedViews();
+  showToast("Bar dihapus.");
+}
+
+function closeBarEditor() {
+  state.editingTarget = null;
+  if (typeof els.barEditorDialog.close === "function") {
+    els.barEditorDialog.close();
+  } else {
+    els.barEditorDialog.removeAttribute("open");
+  }
+}
+
+/* ---------- Chord Grid Renderer ---------- */
+
+function renderChordGrid() {
+  const sections = state.session?.arrangement?.sections || [];
+  els.chordSectionsContainer.innerHTML = "";
+
+  if (!sections.length) {
+    els.chordSectionsContainer.innerHTML = `<div class="empty-slot">Tidak ada bagian chord tersedia. Klik <strong>+ Bagian</strong> untuk membuat progresi sendiri.</div>`;
+    return;
+  }
+
+  sections.forEach((sec, sIdx) => {
+    const block = document.createElement("article");
+    block.className = "section-block";
+    block.id = `chord-section-${sIdx}`;
+
+    const header = document.createElement("div");
+    header.className = "section-block-header";
+
+    const leftDiv = document.createElement("div");
+    leftDiv.className = "section-block-left";
+
+    if (state.editMode) {
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "section-name-input";
+      nameInput.value = sec.name;
+      nameInput.ariaLabel = `Nama bagian ${sIdx + 1}`;
+      nameInput.addEventListener("change", () => {
+        sec.name = nameInput.value.trim() || sec.name;
+        saveCustomSections();
+        renderSongRoadmap();
+        renderSectionJumpNav();
+      });
+      leftDiv.appendChild(nameInput);
+    } else {
+      const titleEl = document.createElement("h3");
+      titleEl.className = "section-block-title";
+      titleEl.textContent = sec.name;
+      leftDiv.appendChild(titleEl);
+    }
+
+    const repeatWrap = document.createElement("div");
+    repeatWrap.className = "repeat-stepper";
+    repeatWrap.title = "Atur berapa kali bagian ini dimainkan";
+    repeatWrap.innerHTML = `
+      <button type="button" class="repeat-btn" data-delta="-1" aria-label="Kurangi pengulangan">-</button>
+      <span class="repeat-count-val">${sec.repeat || 1}x</span>
+      <button type="button" class="repeat-btn" data-delta="1" aria-label="Tambah pengulangan">+</button>
+    `;
+    repeatWrap.querySelectorAll(".repeat-btn").forEach((rBtn) => {
+      rBtn.addEventListener("click", () => {
+        updateSectionRepeat(sIdx, Number(rBtn.dataset.delta));
+      });
+    });
+    leftDiv.appendChild(repeatWrap);
+
+    const rightDiv = document.createElement("div");
+    rightDiv.className = "section-controls";
+
+    if (state.editMode) {
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "sec-mini-btn";
+      upBtn.textContent = "Naik";
+      upBtn.disabled = sIdx === 0;
+      upBtn.addEventListener("click", () => moveSection(sIdx, -1));
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "sec-mini-btn";
+      downBtn.textContent = "Turun";
+      downBtn.disabled = sIdx === sections.length - 1;
+      downBtn.addEventListener("click", () => moveSection(sIdx, 1));
+
+      const dupBtn = document.createElement("button");
+      dupBtn.type = "button";
+      dupBtn.className = "sec-mini-btn";
+      dupBtn.textContent = "Duplikat";
+      dupBtn.addEventListener("click", () => duplicateSection(sIdx));
+
+      const addBarBtn = document.createElement("button");
+      addBarBtn.type = "button";
+      addBarBtn.className = "sec-mini-btn";
+      addBarBtn.textContent = "+ Bar";
+      addBarBtn.addEventListener("click", () => addBarToSection(sIdx));
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "sec-mini-btn is-danger";
+      delBtn.textContent = "Hapus";
+      delBtn.addEventListener("click", () => deleteSection(sIdx));
+
+      rightDiv.append(upBtn, downBtn, dupBtn, addBarBtn, delBtn);
+    } else {
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "section-block-time mono num";
+      timeSpan.textContent = `${formatTime(sec.start_sec)} – ${formatTime(sec.end_sec)}`;
+      rightDiv.appendChild(timeSpan);
+    }
+
+    header.append(leftDiv, rightDiv);
+    block.appendChild(header);
+
+    const grid = document.createElement("div");
+    grid.className = "chord-grid";
+
+    (sec.bars || []).forEach((bar, bIdx) => {
+      const barKey = `${sIdx}-${bIdx}`;
+      const origT = txChord(bar.chord);
+      const reharmT = txChord(bar.reharm_chord || bar.chord);
+      const isReharmMode = state.chordMode === "reharm";
+      const displayChord = isReharmMode ? reharmT : origT;
+      const changedInReharm = isReharmMode && reharmT !== origT;
+
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = `chord-cell${state.activeBarKey === barKey ? " is-playing" : ""}${state.editMode ? " is-edit-mode" : ""}`;
+      cell.dataset.barKey = barKey;
+      cell.title = state.editMode
+        ? `Klik untuk mengedit chord & not angka Bar ${bIdx + 1}`
+        : `Lompat ke ${formatTime(bar.start_sec)} (${displayChord}) · Klik ganda untuk edit`;
+
+      cell.innerHTML = `
+        <div class="chord-cell-top">
+          <span class="chord-cell-time mono num">${formatTime(bar.start_sec)}</span>
+          ${
+            state.editMode
+              ? `<span class="chord-edit-badge">Edit</span>`
+              : changedInReharm
+                ? `<span class="chord-reharm-tag">Reharm</span>`
+                : ""
+          }
+        </div>
+        <span class="chord-symbol">${escapeHtml(displayChord)}</span>
+        ${changedInReharm ? `<span class="chord-orig-ref mono">Asli: ${escapeHtml(origT)}</span>` : ""}
+        ${bar.not_angka ? `<span class="chord-bar-na na-line-inline">${renderNotAngkaHtml(bar.not_angka)}</span>` : ""}
+        ${state.showBarNotes && bar.note ? `<span class="chord-note">${escapeHtml(bar.note)}</span>` : ""}
+      `;
+
+      cell.addEventListener("click", () => {
+        if (state.editMode) {
+          openBarEditor(sIdx, bIdx);
+        } else {
+          seekToTime(bar.start_sec, true);
+        }
+      });
+
+      cell.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        openBarEditor(sIdx, bIdx);
+      });
+
+      grid.appendChild(cell);
+    });
+
+    block.appendChild(grid);
+    els.chordSectionsContainer.appendChild(block);
+  });
+}
+
+function renderArrangementSuggestions() {
+  const sug = state.session?.arrangement?.arrangement_suggestions;
+  if (!sug) {
+    els.arrangementSection.hidden = true;
+    return;
+  }
+
+  els.arrangementSection.hidden = false;
+
+  const passing = sug.passing_chords || [];
+  const voicing = sug.voicing_substitutions || [];
+  const modulation = sug.modulation_options || [];
+  const medley = sug.medley_transitions || [];
+
+  els.countPassing.textContent = String(passing.length);
+  els.countVoicing.textContent = String(voicing.length);
+  els.countModulation.textContent = String(modulation.length);
+  els.countMedley.textContent = String(medley.length);
+
+  els.listPassingChords.innerHTML = passing.length
+    ? passing
+        .map(
+          (item) => `
+      <div class="arr-item">
+        <div class="arr-item-head">
+          <span class="arr-item-title">${escapeHtml(item.location)}</span>
+          <span class="arr-item-code">${escapeHtml(txProg(item.suggested_passing))}</span>
+        </div>
+        <div class="arr-item-sub">Asli: ${escapeHtml(txProg(item.original_transition))}</div>
+        <p class="arr-item-desc">${escapeHtml(item.explanation)}</p>
+      </div>`
+        )
+        .join("")
+    : `<p class="empty-copy">Tidak ada saran passing chord.</p>`;
+
+  els.listVoicingSubs.innerHTML = voicing.length
+    ? voicing
+        .map(
+          (item) => `
+      <div class="arr-item">
+        <div class="arr-item-head">
+          <span class="arr-item-title">${escapeHtml(txChord(item.original))} → ${escapeHtml(txChord(item.suggested))}</span>
+        </div>
+        <div class="arr-item-sub">${escapeHtml(txProg(item.keyboard_voicing))}</div>
+        <p class="arr-item-desc">${escapeHtml(item.context)}</p>
+      </div>`
+        )
+        .join("")
+    : `<p class="empty-copy">Tidak ada saran substitusi voicing.</p>`;
+
+  els.listModulation.innerHTML = modulation.length
+    ? modulation
+        .map((item) => {
+          const shift = Number(item.semitone_shift) || 0;
+          const shiftedTargetKey = transposeKey(getActiveKey(), shift);
+          return `
+      <div class="arr-item">
+        <div class="arr-item-head">
+          <span class="arr-item-title">Ke ${escapeHtml(shiftedTargetKey)} (${shift >= 0 ? "+" : ""}${shift} st)</span>
+        </div>
+        <div class="arr-item-sub">${escapeHtml(txProg(item.pivot_progression))}</div>
+        <p class="arr-item-desc">${escapeHtml(item.placement_tip)}</p>
+      </div>`;
+        })
+        .join("")
+    : `<p class="empty-copy">Tidak ada saran modulasi.</p>`;
+
+  els.listMedley.innerHTML = medley.length
+    ? medley
+        .map(
+          (item) => `
+      <div class="arr-item">
+        <div class="arr-item-head">
+          <span class="arr-item-title">${escapeHtml(item.target_feel)}</span>
+        </div>
+        <div class="arr-item-sub">${escapeHtml(txProg(item.bridge_progression))}</div>
+        <p class="arr-item-desc">${escapeHtml(item.tip)}</p>
+      </div>`
+        )
+        .join("")
+    : `<p class="empty-copy">Tidak ada ide jembatan medley.</p>`;
+}
+
+function renderRawTimelineTable() {
+  const timeline = state.session?.analysis?.chord_timeline || [];
+  els.rawCountMeta.textContent = `${timeline.length} baris`;
+  els.rawTimelineTbody.innerHTML = "";
+
+  if (!timeline.length) {
+    els.rawTimelineTbody.innerHTML = `<tr><td colspan="6" class="empty-cell">Belum ada data timeline audio.</td></tr>`;
+    return;
+  }
+
+  for (const ev of timeline) {
+    const tr = document.createElement("tr");
+    tr.dataset.start = String(ev.start_sec);
+    tr.dataset.end = String(ev.end_sec);
+    const confPct = Math.round((Number(ev.confidence) || 0) * 100);
+    tr.innerHTML = `
+      <td class="num mono">${ev.bar ?? "—"}</td>
+      <td class="num mono">${formatTime(ev.start_sec)}</td>
+      <td class="num mono">${formatTime(ev.end_sec)}</td>
+      <td class="mono">${escapeHtml(ev.chord)}</td>
+      <td class="mono"><strong>${escapeHtml(txChord(ev.chord))}</strong></td>
+      <td class="num mono">${confPct}%</td>
+    `;
+    tr.addEventListener("click", () => seekToTime(ev.start_sec, true));
+    els.rawTimelineTbody.appendChild(tr);
+  }
+}
+
+/* ---------- Local ChordPro + Not Angka Lyrics (100% Browser Only) ---------- */
+
+function loadLocalChordPro() {
+  try {
+    let saved = localStorage.getItem(getStorageKey());
+    if (saved === null && state.session?.arrangement?.ai_mode === "sample") {
+      saved = SAMPLE_CHORDPRO_DEFAULT;
+    }
+    els.chordproTextarea.value = saved || "";
+    els.localSaveStatus.textContent = saved ? "Dimuat dari localStorage" : "Kosong (lokal)";
+  } catch {
+    els.localSaveStatus.textContent = "localStorage tidak tersedia";
+  }
+  renderChordProPreview();
+}
+
+function saveLocalChordPro() {
+  try {
+    localStorage.setItem(getStorageKey(), els.chordproTextarea.value);
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    els.localSaveStatus.textContent = `Tersimpan lokal pukul ${hh}:${mm}`;
+  } catch {
+    els.localSaveStatus.textContent = "Gagal menyimpan ke localStorage";
+  }
+}
+
+function renderChordProPreview() {
+  const raw = els.chordproTextarea.value || "";
+  if (!raw.trim()) {
+    els.chordproPreview.innerHTML = `<p class="empty-copy">Ketik atau tempel lirik berformat ChordPro di sisi kiri untuk melihat chord di atas lirik dan not angka bergaris miring.</p>`;
+    return;
+  }
+
+  const lines = parseChordProLines(raw, state.semitones, { targetKey: getActiveKey() });
+  els.chordproPreview.innerHTML = lines
+    .map((line) => {
+      if (line.type === "empty") return `<div class="cp-empty-line"></div>`;
+      if (line.type === "section" || line.type === "directive") {
+        return `<div class="cp-section-heading">${escapeHtml(line.text)}</div>`;
+      }
+      if (line.type === "notangka") {
+        return `<div class="cp-notangka-row"><span class="na-line">${renderNotAngkaHtml(line.text)}</span></div>`;
+      }
+      const pairs = (line.segments || [])
+        .map(
+          (seg) => `
+          <span class="cp-pair">
+            <span class="cp-chord">${escapeHtml(seg.chord || " ")}</span>
+            <span class="cp-lyric">${escapeHtml(seg.lyric || " ")}</span>
+          </span>`
+        )
+        .join("");
+      return `<div class="cp-line">${pairs}</div>`;
+    })
+    .join("");
+}
+
+function seedChordProFromGrid() {
+  if (!state.session) {
+    showToast("Muat lagu atau contoh terlebih dahulu.");
+    return;
+  }
+  const sections = state.session.arrangement?.sections || [];
+  const lines = [];
+  for (const sec of sections) {
+    const repLabel = sec.repeat && sec.repeat > 1 ? ` (${sec.repeat}x)` : "";
+    lines.push(`{c: ${sec.name}${repLabel}}`);
+
+    const naParts = (sec.bars || []).map((b) => b.not_angka).filter(Boolean);
+    if (naParts.length) {
+      lines.push(`n: ${naParts.join(" | ")}`);
+    } else {
+      lines.push(`n: 0 3 4/ 5 | 5 4 3 2`);
+    }
+
+    const chords = (sec.bars || [])
+      .map((b) => {
+        const c = state.chordMode === "reharm" && b.reharm_chord ? b.reharm_chord : b.chord;
+        return `[${c}] `;
+      })
+      .join("   ");
+    lines.push(`${chords}(tulis lirik di bawah chord di sini)`);
+    lines.push("");
+  }
+  els.chordproTextarea.value = lines.join("\n").trim();
+  saveLocalChordPro();
+  renderChordProPreview();
+  showToast("Template lirik & not angka diisi dari struktur lagu.");
+}
+
+/* ---------- Export: Copy Plain Text & Print/PDF ---------- */
+
+function buildPlainTextSheet() {
+  if (!state.session) return "";
+  const { video, analysis, arrangement } = state.session;
+  const activeKey = getActiveKey();
+  const modeLabel = state.chordMode === "reharm" ? "Reharmonisasi" : "Asli";
+  const sections = arrangement?.sections || [];
+  const roadmap = sections.map((s) => `${s.name} (${s.repeat || 1}x)`).join(" -> ");
+
+  const lines = [
+    `${video.title || video.video_id}`,
+    `Do = ${activeKey} (Asli: ${getSourceKey()}, Shift: ${state.semitones >= 0 ? "+" : ""}${state.semitones} st) | Tempo: ${Math.round(analysis.bpm)} BPM | Birama: ${analysis.time_signature} | Versi: ${modeLabel}`,
+    `Urutan Lagu: ${roadmap}`,
+    "=".repeat(72),
+    "",
+  ];
+
+  for (const sec of sections) {
+    lines.push(`[${sec.name} — ${sec.repeat || 1}x] (${formatTime(sec.start_sec)} - ${formatTime(sec.end_sec)})`);
+    const bars = sec.bars || [];
+    for (let i = 0; i < bars.length; i += 4) {
+      const slice = bars.slice(i, i + 4);
+      const row = slice
+        .map((b) => {
+          const c = state.chordMode === "reharm" && b.reharm_chord ? b.reharm_chord : b.chord;
+          return txChord(c).padEnd(10, " ");
+        })
+        .join(" | ");
+      lines.push(`| ${row} |`);
+      if (slice.some((b) => b.not_angka)) {
+        const naRow = slice
+          .map((b) => normalizeNotAngkaText(b.not_angka || "").padEnd(10, " "))
+          .join(" | ");
+        lines.push(`| ${naRow} |`);
+      }
+    }
+    lines.push("");
+  }
+
+  const localLyrics = (els.chordproTextarea.value || "").trim();
+  if (localLyrics) {
+    lines.push("LIRIK, CHORD & NOT ANGKA (TRANSPOSED)", "-".repeat(48));
+    const parsed = parseChordProLines(localLyrics, state.semitones, { targetKey: activeKey });
+    for (const ln of parsed) {
+      if (ln.type === "empty") lines.push("");
+      else if (ln.type === "section" || ln.type === "directive") lines.push(`[${ln.text}]`);
+      else if (ln.type === "notangka") lines.push(`Not: ${normalizeNotAngkaText(ln.text)}`);
+      else {
+        const merged = (ln.segments || [])
+          .map((s) => `${s.chord ? `[${s.chord}]` : ""}${s.lyric}`)
+          .join("");
+        lines.push(merged);
+      }
+    }
+  }
+
+  return lines.join("\n");
+}
+
+function buildPrintSheet() {
+  if (!state.session) return;
+  const { video, analysis, arrangement } = state.session;
+  const activeKey = getActiveKey();
+  const modeLabel = state.chordMode === "reharm" ? "Versi Reharmonisasi" : "Versi Asli";
+  const sections = arrangement?.sections || [];
+  const roadmap = sections.map((s) => `${s.name} (${s.repeat || 1}x)`).join(" → ");
+
+  const sectionsHtml = sections
+    .map((sec) => {
+      const barsHtml = (sec.bars || [])
+        .map((b) => {
+          const chosen = state.chordMode === "reharm" && b.reharm_chord ? b.reharm_chord : b.chord;
+          return `
+            <div class="print-bar">
+              <div class="print-bar-chord">${escapeHtml(txChord(chosen))}</div>
+              ${b.not_angka ? `<div class="na-line-inline">${renderNotAngkaHtml(b.not_angka)}</div>` : ""}
+              ${b.note ? `<div class="print-bar-note">${escapeHtml(b.note)}</div>` : ""}
+            </div>`;
+        })
+        .join("");
+      return `
+        <div class="print-section">
+          <h2>${escapeHtml(sec.name)} · ${sec.repeat || 1}x (${formatTime(sec.start_sec)} – ${formatTime(sec.end_sec)})</h2>
+          <div class="print-grid">${barsHtml}</div>
+        </div>`;
+    })
+    .join("");
+
+  const sug = arrangement?.arrangement_suggestions || {};
+  const tips = [
+    ...(sug.passing_chords || []).map(
+      (p) => `Passing (${p.location}): ${txProg(p.suggested_passing)} — ${p.explanation}`
+    ),
+    ...(sug.voicing_substitutions || []).map(
+      (v) => `Voicing (${txChord(v.original)} → ${txChord(v.suggested)}): ${txProg(v.keyboard_voicing)}`
+    ),
+    ...(sug.modulation_options || []).map(
+      (m) => `Overtone (${transposeKey(activeKey, Number(m.semitone_shift) || 0)}): ${txProg(m.pivot_progression)}`
+    ),
+  ];
+
+  const tipsHtml = tips.length
+    ? `<div class="print-section">
+        <h2>Catatan Aransemen Keyboard &amp; Band</h2>
+        <ul class="print-notes-list">${tips.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>
+      </div>`
+    : "";
+
+  const chordProHtml = (els.chordproTextarea.value || "").trim()
+    ? `<div class="print-section">
+        <h2>Lirik, Chord &amp; Not Angka (Do = ${escapeHtml(activeKey)})</h2>
+        <div>${els.chordproPreview.innerHTML}</div>
+      </div>`
+    : "";
+
+  els.printSheet.innerHTML = `
+    <div class="print-header">
+      <h1 class="print-title">${escapeHtml(video.title || video.video_id)}</h1>
+      <div class="print-meta">
+        Do = ${escapeHtml(activeKey)} (Asli: ${escapeHtml(getSourceKey())}) ·
+        Tempo: ${Math.round(analysis.bpm)} BPM ·
+        Birama: ${escapeHtml(analysis.time_signature)} ·
+        ${escapeHtml(modeLabel)}
+      </div>
+      <div class="print-meta">Urutan Lagu: ${escapeHtml(roadmap)}</div>
+    </div>
+    ${sectionsHtml}
+    ${chordProHtml}
+    ${tipsHtml}
+  `;
+}
+
+/* ---------- Event Wiring ---------- */
+
+function wireEvents() {
+  els.analyzeForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const url = els.ytUrlInput.value.trim();
+    if (!url) return;
+    startYoutubeAnalysis(url, els.useCacheCheckbox.checked);
+  });
+
+  els.loadSampleBtn.addEventListener("click", () => {
+    loadSampleSession(false);
+  });
+
+  els.transposeDownBtn.addEventListener("click", () => {
+    state.semitones -= 1;
+    state.targetKeyOverride = null;
+    renderTransposedViews();
+  });
+
+  els.transposeUpBtn.addEventListener("click", () => {
+    state.semitones += 1;
+    state.targetKeyOverride = null;
+    renderTransposedViews();
+  });
+
+  els.targetKeySelect.addEventListener("change", () => {
+    const chosenKey = els.targetKeySelect.value;
+    if (!chosenKey) return;
+    state.targetKeyOverride = chosenKey;
+    state.semitones = semitonesBetweenKeys(getSourceKey(), chosenKey);
+    renderTransposedViews();
+  });
+
+  els.transposeResetBtn.addEventListener("click", () => {
+    state.semitones = 0;
+    state.targetKeyOverride = null;
+    renderTransposedViews();
+  });
+
+  [els.modeOriginalBtn, els.modeReharmBtn].forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.chordMode = btn.dataset.mode;
+      els.modeOriginalBtn.classList.toggle("is-active", state.chordMode === "original");
+      els.modeReharmBtn.classList.toggle("is-active", state.chordMode === "reharm");
+      renderChordGrid();
+    });
+  });
+
+  els.toggleEditModeBtn.addEventListener("click", () => {
+    state.editMode = !state.editMode;
+    els.toggleEditModeBtn.setAttribute("aria-pressed", String(state.editMode));
+    els.toggleEditModeBtn.classList.toggle("is-active-toggle", state.editMode);
+    els.toggleEditModeBtn.textContent = state.editMode ? "Selesai Edit" : "Edit Chord & Struktur";
+    renderChordGrid();
+  });
+
+  els.openAddSectionBtn.addEventListener("click", () => {
+    els.addSectionForm.hidden = !els.addSectionForm.hidden;
+    if (!els.addSectionForm.hidden) {
+      els.newSectionName.value = "";
+      els.newSectionName.focus();
+    }
+  });
+
+  els.cancelAddSectionBtn.addEventListener("click", () => {
+    els.addSectionForm.hidden = true;
+  });
+
+  els.addSectionForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!state.session) return;
+    const preset = els.newSectionPreset.value || "Chorus";
+    const customName = els.newSectionName.value.trim();
+    const repeat = Math.max(1, Math.min(8, Number(els.newSectionRepeat.value) || 1));
+    const sections = state.session.arrangement.sections;
+    const lastSec = sections[sections.length - 1];
+    const startSec = lastSec ? lastSec.end_sec : 0;
+    const baseRoot = getSourceKey().split(" ")[0] || "C";
+
+    sections.push({
+      name: customName || preset,
+      repeat,
+      start_sec: round2(startSec),
+      end_sec: round2(startSec + 12.8),
+      bars: [
+        { start_sec: round2(startSec), end_sec: round2(startSec + 3.2), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "" },
+        { start_sec: round2(startSec + 3.2), end_sec: round2(startSec + 6.4), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "" },
+        { start_sec: round2(startSec + 6.4), end_sec: round2(startSec + 9.6), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "" },
+        { start_sec: round2(startSec + 9.6), end_sec: round2(startSec + 12.8), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "" },
+      ],
+    });
+    saveCustomSections();
+    els.addSectionForm.hidden = true;
+    renderTransposedViews();
+    showToast(`Bagian "${customName || preset}" (${repeat}x) ditambahkan.`);
+  });
+
+  els.resetEditsBtn.addEventListener("click", () => {
+    if (!state.session || !state.originalSectionsSnapshot) return;
+    state.session.arrangement.sections = deepClone(state.originalSectionsSnapshot);
+    state.hasCustomEdits = false;
+    els.resetEditsBtn.hidden = true;
+    try {
+      localStorage.removeItem(getCustomSectionsStorageKey());
+    } catch {
+      // Ignore
+    }
+    renderTransposedViews();
+    showToast("Edit chord & struktur dikembalikan ke awal.");
+  });
+
+  els.editBarNotAngka.addEventListener("input", updateBarDialogNaPreview);
+  els.barEditorForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    saveBarEditorChanges();
+  });
+  els.deleteBarBtn.addEventListener("click", deleteEditingBar);
+  els.cancelBarDialogBtn.addEventListener("click", closeBarEditor);
+
+  els.showBarNotesCheckbox.addEventListener("change", () => {
+    state.showBarNotes = els.showBarNotesCheckbox.checked;
+    renderChordGrid();
+  });
+
+  els.autoscrollCheckbox.addEventListener("change", () => {
+    state.autoScroll = els.autoscrollCheckbox.checked;
+  });
+
+  document.querySelectorAll(".tab-btn").forEach((tabBtn) => {
+    tabBtn.addEventListener("click", () => {
+      switchTab(tabBtn.dataset.tab);
+    });
+  });
+
+  els.openBridgeBtn?.addEventListener("click", () => {
+    switchTab("bridge");
+  });
+
+  els.copyAiPromptBtn?.addEventListener("click", async () => {
+    const promptText = els.bridgePromptTextarea?.value || "";
+    if (!promptText) {
+      showToast("Belum ada data harmonik untuk disalin.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(promptText);
+      showToast("Prompt harmonik (tanpa lirik) disalin. Tempel di Antigravity atau Claude.");
+    } catch {
+      els.bridgePromptTextarea.select();
+      showToast("Pilih teks prompt lalu tekan Ctrl+C.");
+    }
+  });
+
+  els.applyAiJsonBtn?.addEventListener("click", applyPastedAiJson);
+
+  els.resetBridgeBtn?.addEventListener("click", () => {
+    try {
+      localStorage.removeItem(getArrangementStorageKey());
+    } catch {
+      // Ignore
+    }
+    if (els.bridgeJsonInput) els.bridgeJsonInput.value = "";
+    if (els.bridgeStatusText) {
+      els.bridgeStatusText.textContent =
+        "Aransemen tersimpan dihapus. Muat ulang analisis untuk kembali ke default.";
+    }
+    showToast("Cache aransemen AI dihapus.");
+  });
+
+  els.playerPlayBtn.addEventListener("click", () => {
+    if (!state.ytPlayer || typeof state.ytPlayer.getPlayerState !== "function") return;
+    if (state.ytPlayer.getPlayerState() === window.YT.PlayerState.PLAYING) {
+      state.ytPlayer.pauseVideo();
+    } else {
+      state.ytPlayer.playVideo();
+    }
+  });
+
+  els.playerBackBtn.addEventListener("click", () => {
+    if (!state.ytPlayer || typeof state.ytPlayer.getCurrentTime !== "function") return;
+    seekToTime(state.ytPlayer.getCurrentTime() - 5, true);
+  });
+
+  els.playerFwdBtn.addEventListener("click", () => {
+    if (!state.ytPlayer || typeof state.ytPlayer.getCurrentTime !== "function") return;
+    seekToTime(state.ytPlayer.getCurrentTime() + 5, true);
+  });
+
+  els.naKeypad?.addEventListener("click", (e) => {
+    const keyBtn = e.target.closest(".na-key");
+    if (!keyBtn) return;
+    const text = keyBtn.dataset.insert || "";
+    insertAtCursor(els.chordproTextarea, text);
+  });
+
+  els.chordproTextarea.addEventListener("input", () => {
+    saveLocalChordPro();
+    renderChordProPreview();
+  });
+
+  els.seedChordproBtn.addEventListener("click", seedChordProFromGrid);
+
+  els.clearChordproBtn.addEventListener("click", () => {
+    els.chordproTextarea.value = "";
+    saveLocalChordPro();
+    renderChordProPreview();
+    showToast("Lirik & not angka lokal dibersihkan.");
+  });
+
+  els.copySheetBtn.addEventListener("click", async () => {
+    const text = buildPlainTextSheet();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Chord sheet disalin ke clipboard.");
+    } catch {
+      showToast("Gagal menyalin otomatis. Gunakan Cetak / PDF.");
+    }
+  });
+
+  els.printSheetBtn.addEventListener("click", () => {
+    buildPrintSheet();
+    window.print();
+  });
+}
+
+/* ---------- Bootstrap ---------- */
+
+hydrateNotAngkaKeypad();
+loadYouTubeIframeAPI();
+wireEvents();
+checkBackendHealth().then(() => {
+  loadSampleSession(true);
+});

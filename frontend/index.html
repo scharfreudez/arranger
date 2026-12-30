@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>yt-chord-arranger — Ekstraktor Chord &amp; Aransemen Keyboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-frame">
+    <!-- Top Chrome Bar (48px on tinted frame, no divider rule) -->
+    <header class="topbar" role="banner">
+      <div class="brand">
+        <svg class="brand-mark" width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+          <rect x="2" y="11" width="3" height="9" rx="1" fill="#1b6c80" />
+          <rect x="7" y="6" width="3" height="14" rx="1" fill="#1b6c80" />
+          <rect x="12" y="2" width="3" height="18" rx="1" fill="#1b6c80" />
+          <rect x="17" y="8" width="3" height="12" rx="1" fill="#131416" />
+        </svg>
+        <span class="brand-name">yt-chord-arranger</span>
+        <span class="brand-scope" id="env-badge">Memeriksa backend...</span>
+      </div>
+
+      <form class="url-bar" id="analyze-form" autocomplete="off">
+        <label class="sr-only" for="yt-url-input">URL YouTube</label>
+        <input
+          type="url"
+          id="yt-url-input"
+          class="url-input"
+          placeholder="Tempel URL YouTube (youtube.com/watch?v=... atau youtu.be/...)"
+          required
+        />
+        <label class="cache-toggle" title="Simpan audio sementara per video_id agar analisis ulang lebih cepat">
+          <input type="checkbox" id="use-cache-checkbox" checked />
+          <span>Cache</span>
+        </label>
+        <button type="submit" id="analyze-btn" class="btn btn-primary">Analisis</button>
+        <button type="button" id="load-sample-btn" class="btn btn-secondary">Muat Contoh</button>
+      </form>
+
+      <div class="topbar-actions">
+        <button type="button" id="copy-sheet-btn" class="btn btn-secondary" disabled>Salin Sheet</button>
+        <button type="button" id="print-sheet-btn" class="btn btn-secondary" disabled>Cetak / PDF</button>
+      </div>
+    </header>
+
+    <!-- Main White Workspace Sheet (framed-sheet archetype) -->
+    <main class="workspace-sheet" id="workspace-sheet">
+      <!-- Environment / AI Notices -->
+      <div id="notices-stack" class="notices-stack" hidden></div>
+
+      <!-- Stepped Progress Indicator -->
+      <section id="progress-panel" class="progress-panel" aria-live="polite" hidden>
+        <div class="progress-steps" role="list">
+          <div class="progress-step" data-step="1" role="listitem">
+            <span class="step-dot"></span>
+            <span>Downloading Audio</span>
+          </div>
+          <div class="progress-step" data-step="2" role="listitem">
+            <span class="step-dot"></span>
+            <span>Analyzing Chords</span>
+          </div>
+          <div class="progress-step" data-step="3" role="listitem">
+            <span class="step-dot"></span>
+            <span>AI Arranging</span>
+          </div>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="progress-message">Menyiapkan pipeline analisis...</span>
+          <span class="mono num" id="progress-percent">0%</span>
+        </div>
+      </section>
+
+      <!-- Workspace Header + Transpose Bar -->
+      <section class="sheet-header">
+        <div class="title-block">
+          <h1 class="song-title" id="song-title">Ruang Kerja Aransemen Chord</h1>
+          <p class="song-subline" id="song-subline">
+            Tempel tautan YouTube di atas atau klik Muat Contoh untuk memulai ekstraksi chord, transpose langsung, dan saran aransemen tanpa mengirim lirik ke AI.
+          </p>
+        </div>
+
+        <div class="transpose-toolbar" aria-label="Kontrol Transpose Nada Dasar">
+          <span class="toolbar-label">Transpose</span>
+          <div class="transpose-stepper">
+            <button type="button" id="transpose-down-btn" class="btn btn-icon" aria-label="Turun 1 semitone" disabled>-1</button>
+            <span id="semitone-readout" class="semitone-readout mono num">0 st</span>
+            <button type="button" id="transpose-up-btn" class="btn btn-icon" aria-label="Naik 1 semitone" disabled>+1</button>
+          </div>
+          <label class="sr-only" for="target-key-select">Nada Dasar Tujuan</label>
+          <select id="target-key-select" class="key-select" disabled>
+            <option value="">Nada Dasar</option>
+          </select>
+          <button type="button" id="transpose-reset-btn" class="btn btn-text" disabled>Reset</button>
+        </div>
+      </section>
+
+      <!-- Divided Metric Strip (flat 1px dividers, no icon circles, no sparklines) -->
+      <section class="kpi-strip" aria-label="Ringkasan Harmonik Lagu">
+        <div class="kpi-cell">
+          <span class="kpi-label">Nada Dasar Asli</span>
+          <span class="kpi-value mono num" id="kpi-orig-key">—</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">Nada Dasar Aktif</span>
+          <span class="kpi-value kpi-value-accent mono num" id="kpi-active-key">—</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">Tempo</span>
+          <span class="kpi-value mono num" id="kpi-bpm">—</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">Birama</span>
+          <span class="kpi-value mono num" id="kpi-meter">—</span>
+        </div>
+        <div class="kpi-cell">
+          <span class="kpi-label">Chord Aktif</span>
+          <span class="kpi-value kpi-value-live mono num" id="kpi-live-chord">—</span>
+        </div>
+      </section>
+
+      <!-- Split-Screen Workspace -->
+      <div class="split-workspace">
+        <!-- Left Rail: Sticky YouTube Player + Transport + Section Jump + Harmony Note -->
+        <aside class="player-column">
+          <div class="panel player-panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Pemutar YouTube</h2>
+              <span class="mono num time-readout" id="player-time-readout">00:00 / 00:00</span>
+            </div>
+
+            <div class="player-viewport" id="player-viewport">
+              <div id="yt-player-mount" class="yt-player-mount"></div>
+              <div id="player-empty-state" class="player-empty-state">
+                <p>Pemutar YouTube akan muncul di sini setelah video dimuat.</p>
+              </div>
+            </div>
+
+            <div class="player-controls">
+              <button type="button" id="player-back-btn" class="btn btn-secondary btn-sm" disabled>-5 dtk</button>
+              <button type="button" id="player-play-btn" class="btn btn-primary btn-sm" disabled>Putar</button>
+              <button type="button" id="player-fwd-btn" class="btn btn-secondary btn-sm" disabled>+5 dtk</button>
+              <label class="autoscroll-toggle">
+                <input type="checkbox" id="autoscroll-checkbox" checked />
+                <span>Ikuti chord</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="panel sections-nav-panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Navigasi Bagian Lagu</h2>
+              <span class="panel-meta mono num" id="section-count-meta">0 bagian</span>
+            </div>
+            <div id="section-jump-list" class="section-jump-list">
+              <p class="empty-copy">Belum ada bagian lagu terdeteksi.</p>
+            </div>
+          </div>
+
+          <div class="panel summary-panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Catatan Harmoni &amp; Privasi</h2>
+              <span class="status-pill status-neutral" id="ai-mode-pill">Menunggu data</span>
+            </div>
+            <p class="summary-text" id="harmony-notes-text">
+              Hanya data JSON terstruktur (BPM, tangga nada, birama, dan timeline chord) yang dikirim ke AI. Teks lirik tidak pernah meninggalkan browser Anda.
+            </p>
+            <div class="privacy-line">
+              <span class="privacy-label">Kebijakan Anti-Blokir Lirik</span>
+              <span class="status-pill status-positive">Lirik 100% lokal</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Main Area: Tabbed Chord Grid, Arrangement Suggestions, Local ChordPro, Raw Timeline -->
+        <section class="editor-column">
+          <div class="tabs-bar" role="tablist" aria-label="Tampilan Ruang Kerja">
+            <button
+              type="button"
+              class="tab-btn is-active"
+              role="tab"
+              aria-selected="true"
+              data-tab="chords"
+              id="tab-btn-chords"
+            >
+              Chord Grid &amp; Aransemen
+            </button>
+            <button
+              type="button"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              data-tab="lyrics"
+              id="tab-btn-lyrics"
+            >
+              Lirik, Chord &amp; Not Angka
+            </button>
+            <button
+              type="button"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              data-tab="bridge"
+              id="tab-btn-bridge"
+            >
+              Bridge Antigravity / Claude (Gratis)
+            </button>
+            <button
+              type="button"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              data-tab="raw"
+              id="tab-btn-raw"
+            >
+              Timeline Mentah
+            </button>
+          </div>
+
+          <!-- TAB 1: Chord Grid & AI Arrangement -->
+          <div class="tab-panel is-active" id="tab-panel-chords" role="tabpanel" aria-labelledby="tab-btn-chords">
+            <div class="chords-toolbar">
+              <div class="segmented-control" role="group" aria-label="Mode Progresi Chord">
+                <button type="button" class="seg-btn is-active" id="mode-original-btn" data-mode="original">
+                  Versi Asli
+                </button>
+                <button type="button" class="seg-btn" id="mode-reharm-btn" data-mode="reharm">
+                  Versi Reharmonisasi
+                </button>
+              </div>
+              <div class="chords-toolbar-right">
+                <button type="button" id="toggle-edit-mode-btn" class="btn btn-secondary btn-sm" aria-pressed="false">
+                  Edit Chord &amp; Struktur
+                </button>
+                <button type="button" id="open-add-section-btn" class="btn btn-secondary btn-sm">
+                  + Bagian
+                </button>
+                <label class="voicing-notes-toggle">
+                  <input type="checkbox" id="show-bar-notes-checkbox" checked />
+                  <span>Catatan bar</span>
+                </label>
+                <button type="button" id="open-bridge-btn" class="btn btn-secondary btn-sm">
+                  Salin ke Antigravity / Claude
+                </button>
+              </div>
+            </div>
+
+            <!-- Song Structure Roadmap (shows custom repeats e.g. Verse x2 -> Chorus x3) -->
+            <div id="song-roadmap-bar" class="song-roadmap-bar" hidden>
+              <span class="roadmap-label">Urutan Lagu</span>
+              <div id="song-roadmap-items" class="song-roadmap-items"></div>
+              <button type="button" id="reset-edits-btn" class="btn btn-text btn-sm" hidden>Reset Edit</button>
+            </div>
+
+            <!-- Compact Inline Form to Add a New Section -->
+            <form id="add-section-form" class="add-section-form" hidden>
+              <label class="sr-only" for="new-section-preset">Pilih jenis bagian</label>
+              <select id="new-section-preset" class="key-select">
+                <option value="Intro">Intro</option>
+                <option value="Verse">Verse</option>
+                <option value="Pre-Chorus">Pre-Chorus</option>
+                <option value="Chorus" selected>Chorus</option>
+                <option value="Interlude">Interlude</option>
+                <option value="Bridge">Bridge</option>
+                <option value="Instrumental">Instrumental</option>
+                <option value="Modulasi">Modulasi</option>
+                <option value="Outro">Outro</option>
+              </select>
+              <label class="sr-only" for="new-section-name">Nama bagian khusus</label>
+              <input
+                type="text"
+                id="new-section-name"
+                class="url-input"
+                placeholder="Nama bagian (opsional, mis. Chorus Akhir)"
+              />
+              <label class="repeat-inline-label" for="new-section-repeat">
+                <span>Ulang</span>
+                <select id="new-section-repeat" class="key-select repeat-select">
+                  <option value="1">1x</option>
+                  <option value="2" selected>2x</option>
+                  <option value="3">3x</option>
+                  <option value="4">4x</option>
+                  <option value="6">6x</option>
+                  <option value="8">8x</option>
+                </select>
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm">Tambah</button>
+              <button type="button" id="cancel-add-section-btn" class="btn btn-text btn-sm">Batal</button>
+            </form>
+
+            <div id="chord-sections-container" class="chord-sections-container">
+              <div class="empty-slot">
+                Belum ada progresi chord dimuat. Tempel URL YouTube di bilah atas atau klik <strong>Muat Contoh</strong> untuk mencoba ruang kerja.
+              </div>
+            </div>
+
+            <!-- AI Arrangement Suggestions Panel -->
+            <section class="arrangement-section" id="arrangement-section" hidden>
+              <div class="section-heading-row">
+                <h2 class="section-heading">Saran Aransemen Keyboard &amp; Band</h2>
+                <span class="section-caption">Seluruh contoh progresi otomatis mengikuti transpose nada dasar aktif.</span>
+              </div>
+
+              <div class="arrangement-grid">
+                <article class="panel arr-card">
+                  <div class="panel-header">
+                    <h3 class="panel-title">Passing Chords</h3>
+                    <span class="panel-meta mono num" id="count-passing">0</span>
+                  </div>
+                  <div id="list-passing-chords" class="arr-list"></div>
+                </article>
+
+                <article class="panel arr-card">
+                  <div class="panel-header">
+                    <h3 class="panel-title">Substitusi Voicing Keyboard</h3>
+                    <span class="panel-meta mono num" id="count-voicing">0</span>
+                  </div>
+                  <div id="list-voicing-subs" class="arr-list"></div>
+                </article>
+
+                <article class="panel arr-card">
+                  <div class="panel-header">
+                    <h3 class="panel-title">Opsi Modulasi (Overtone)</h3>
+                    <span class="panel-meta mono num" id="count-modulation">0</span>
+                  </div>
+                  <div id="list-modulation" class="arr-list"></div>
+                </article>
+
+                <article class="panel arr-card">
+                  <div class="panel-header">
+                    <h3 class="panel-title">Ide Jembatan Medley</h3>
+                    <span class="panel-meta mono num" id="count-medley">0</span>
+                  </div>
+                  <div id="list-medley" class="arr-list"></div>
+                </article>
+              </div>
+            </section>
+          </div>
+
+          <!-- TAB 2: Local ChordPro Lyrics & Rehearsal Notes (100% Client-Side) -->
+          <div class="tab-panel" id="tab-panel-lyrics" role="tabpanel" aria-labelledby="tab-btn-lyrics" hidden>
+            <div class="local-privacy-bar">
+              <span><strong>Penyimpanan 100% Lokal:</strong> Lirik dan catatan ChordPro disimpan di <code>localStorage</code> browser Anda dan tidak pernah dikirim ke server backend maupun Claude API.</span>
+              <span class="mono num" id="local-save-status">Belum ada perubahan</span>
+            </div>
+
+            <div class="chordpro-split">
+              <div class="panel chordpro-editor-panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">Editor Lirik, Chord &amp; Not Angka</h2>
+                  <button type="button" id="seed-chordpro-btn" class="btn btn-secondary btn-sm">
+                    Isi dari Struktur Lagu
+                  </button>
+                </div>
+
+                <!-- Not Angka Keypad (natural, sharp /, flat \, octave dots) -->
+                <div class="na-keypad" id="na-keypad" aria-label="Keypad Not Angka">
+                  <div class="na-keypad-row">
+                    <span class="na-keypad-label">Not</span>
+                    <button type="button" class="na-key" data-insert="1 ">1</button>
+                    <button type="button" class="na-key" data-insert="2 ">2</button>
+                    <button type="button" class="na-key" data-insert="3 ">3</button>
+                    <button type="button" class="na-key" data-insert="4 ">4</button>
+                    <button type="button" class="na-key" data-insert="5 ">5</button>
+                    <button type="button" class="na-key" data-insert="6 ">6</button>
+                    <button type="button" class="na-key" data-insert="7 ">7</button>
+                    <button type="button" class="na-key" data-insert="0 ">0</button>
+                    <button type="button" class="na-key" data-insert=". ">.</button>
+                    <button type="button" class="na-key" data-insert="| ">|</button>
+                  </div>
+                  <div class="na-keypad-row">
+                    <span class="na-keypad-label">Sharp (/)</span>
+                    <button type="button" class="na-key na-key-render" data-insert="1/ " data-na="1/" title="1 sharp (Di)">1/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="2/ " data-na="2/" title="2 sharp (Ri)">2/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="4/ " data-na="4/" title="4 sharp (Fi)">4/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="5/ " data-na="5/" title="5 sharp (Sel)">5/</button>
+                    <button type="button" class="na-key na-key-render" data-insert="6/ " data-na="6/" title="6 sharp (Li)">6/</button>
+                    <span class="na-keypad-label na-keypad-sep">Flat (\)</span>
+                    <button type="button" class="na-key na-key-render" data-insert="2\ " data-na="2\" title="2 flat (Ra)">2\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="3\ " data-na="3\" title="3 flat (Me)">3\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="5\ " data-na="5\" title="5 flat (Se)">5\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="6\ " data-na="6\" title="6 flat (Le)">6\</button>
+                    <button type="button" class="na-key na-key-render" data-insert="7\ " data-na="7\" title="7 flat (Te)">7\</button>
+                  </div>
+                  <div class="na-keypad-row">
+                    <span class="na-keypad-label">Oktaf &amp; Baris</span>
+                    <button type="button" class="na-key na-key-wide" data-insert="'" title="Titik atas (oktaf tinggi)">Tinggi (')</button>
+                    <button type="button" class="na-key na-key-wide" data-insert="," title="Titik bawah (oktaf rendah)">Rendah (,)</button>
+                    <button type="button" class="na-key na-key-wide" data-insert="&#10;n: " title="Sisipkan baris Not Angka baru">+ Baris Not Angka</button>
+                    <button type="button" class="na-key na-key-wide" data-insert="[]" title="Sisipkan tanda chord">+ [Chord]</button>
+                  </div>
+                </div>
+
+                <label class="sr-only" for="chordpro-textarea">Teks ChordPro Lirik, Chord, dan Not Angka</label>
+                <textarea
+                  id="chordpro-textarea"
+                  class="chordpro-textarea mono"
+                  rows="15"
+                  placeholder="{c: Verse 1 (2x)}&#10;n: 0 3 4/ 5 | 5 4 3 2 | 1 7, 6, 7\ | 1 . . 0&#10;[G]Tempel lirik latihan [D/F#]di sini dengan [Em7]chord di atas [C]lirik"
+                ></textarea>
+                <div class="editor-footer">
+                  <span class="editor-hint">Sintaks: <code>[Chord]Lirik</code> · <code>n: 3 4/ 5 7\ 1'</code> · <code>{c: Bagian}</code></span>
+                  <button type="button" id="clear-chordpro-btn" class="btn btn-text">Bersihkan</button>
+                </div>
+              </div>
+
+              <div class="panel chordpro-preview-panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">Pratinjau Chord di Atas Lirik &amp; Not Angka</h2>
+                  <span class="panel-meta mono num" id="chordpro-key-badge">Do = C (0 st)</span>
+                </div>
+                <div id="chordpro-preview" class="chordpro-preview">
+                  <p class="empty-copy">Ketik atau tempel lirik berformat ChordPro di sisi kiri untuk melihat chord di atas lirik dan not angka bergaris miring.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: Free Antigravity / Claude Chat Bridge (Zero API Cost, Zero Lyrics) -->
+          <div class="tab-panel" id="tab-panel-bridge" role="tabpanel" aria-labelledby="tab-btn-bridge" hidden>
+            <div class="local-privacy-bar">
+              <span><strong>100% Gratis Tanpa API Key Berbayar:</strong> Salin prompt harmonik murni (tanpa lirik) ke chat <strong>Antigravity</strong> atau <strong>Claude</strong> Anda, lalu tempel balasan JSON-nya di sisi kanan.</span>
+              <span class="status-pill status-positive">Rp 0 · Tanpa Lirik</span>
+            </div>
+
+            <div class="chordpro-split">
+              <div class="panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">Langkah 1 — Salin Prompt Harmonik</h2>
+                  <button type="button" id="copy-ai-prompt-btn" class="btn btn-primary btn-sm">
+                    Salin Prompt
+                  </button>
+                </div>
+                <label class="sr-only" for="bridge-prompt-textarea">Prompt Harmonik Murni Tanpa Lirik</label>
+                <textarea
+                  id="bridge-prompt-textarea"
+                  class="chordpro-textarea mono"
+                  rows="16"
+                  readonly
+                ></textarea>
+                <div class="editor-footer">
+                  <span class="editor-hint">Hanya berisi <code>bpm</code>, <code>detected_key</code>, <code>time_signature</code>, dan <code>chord_timeline</code>.</span>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">Langkah 2 — Tempel JSON Hasil Antigravity / Claude</h2>
+                  <button type="button" id="apply-ai-json-btn" class="btn btn-primary btn-sm">
+                    Terapkan ke Chord Grid
+                  </button>
+                </div>
+                <label class="sr-only" for="bridge-json-input">Tempel JSON Hasil Aransemen AI</label>
+                <textarea
+                  id="bridge-json-input"
+                  class="chordpro-textarea mono"
+                  rows="16"
+                  placeholder='Tempel balasan JSON dari Antigravity atau Claude di sini (boleh termasuk tanda ```json ... ```)...'
+                ></textarea>
+                <div class="editor-footer">
+                  <span class="editor-hint" id="bridge-status-text">Hasil yang diterapkan otomatis tersimpan di localStorage browser.</span>
+                  <button type="button" id="reset-bridge-btn" class="btn btn-text">Hapus Tersimpan</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: Raw Audio-Detected Timeline -->
+          <div class="tab-panel" id="tab-panel-raw" role="tabpanel" aria-labelledby="tab-btn-raw" hidden>
+            <div class="panel raw-table-panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Timeline Deteksi Audio Mentah</h2>
+                <span class="panel-meta mono num" id="raw-count-meta">0 baris</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th class="num">Bar</th>
+                      <th class="num">Mulai</th>
+                      <th class="num">Selesai</th>
+                      <th>Chord Mentah</th>
+                      <th>Transposed</th>
+                      <th class="num">Keyakinan</th>
+                    </tr>
+                  </thead>
+                  <tbody id="raw-timeline-tbody">
+                    <tr>
+                      <td colspan="6" class="empty-cell">Belum ada data timeline audio.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Native Bar & Chord Editor Dialog -->
+  <dialog id="bar-editor-dialog" class="editor-dialog" aria-labelledby="bar-editor-title">
+    <form id="bar-editor-form" class="dialog-form" method="dialog">
+      <div class="dialog-header">
+        <h2 id="bar-editor-title" class="panel-title">Edit Bar Chord &amp; Not Angka</h2>
+        <span id="bar-editor-context" class="panel-meta mono"></span>
+      </div>
+
+      <div class="dialog-fields">
+        <div class="field-row">
+          <div class="field-group">
+            <label for="edit-bar-chord" class="field-label">Chord (Nada Dasar Aktif)</label>
+            <input type="text" id="edit-bar-chord" class="field-input mono" placeholder="mis. G/B, F#m7b5, Asus4" required />
+          </div>
+          <div class="field-group">
+            <label for="edit-bar-reharm" class="field-label">Chord Reharmonisasi</label>
+            <input type="text" id="edit-bar-reharm" class="field-input mono" placeholder="mis. Gadd9/B, Cmaj9" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="edit-bar-notangka" class="field-label">Not Angka Bar (opsional — gunakan / untuk sharp, \ untuk flat)</label>
+          <input type="text" id="edit-bar-notangka" class="field-input mono" placeholder="mis. 3 4/ 5 7\ 1' . 0" />
+          <div class="na-live-preview-box">
+            <span class="na-live-label">Pratinjau:</span>
+            <span id="edit-bar-na-preview" class="na-line-inline"></span>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="edit-bar-note" class="field-label">Catatan Aransemen / Dinamika (opsional)</label>
+          <input type="text" id="edit-bar-note" class="field-input" placeholder="mis. Drum masuk, tahan bass 1 bar" />
+        </div>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" id="delete-bar-btn" class="btn btn-danger-text">Hapus Bar</button>
+        <div class="dialog-actions-right">
+          <button type="button" id="cancel-bar-dialog-btn" class="btn btn-secondary">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan Bar</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dedicated Print-Ready Sheet (visible only in @media print) -->
+  <section id="print-sheet" class="print-only" aria-hidden="true"></section>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
