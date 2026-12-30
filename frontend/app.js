@@ -77,7 +77,8 @@ const state = {
   editingTarget: null,
   showBarNotes: true,
   showBeatBars: true,
-  lyricsEditorOpen: true,
+  showLyrics: true,
+  lyricsEditorOpen: false,
   autoScroll: true,
   videoVisible: false,
   clipStopAtSec: null, // auto-pause timestamp for Intro/Verse quick audio recall
@@ -165,8 +166,20 @@ const els = {
   listModulation: document.getElementById("list-modulation"),
   listMedley: document.getElementById("list-medley"),
   naKeypad: document.getElementById("na-keypad"),
+  leadModeOriginalBtn: document.getElementById("lead-mode-original-btn"),
+  leadModeReharmBtn: document.getElementById("lead-mode-reharm-btn"),
+  leadModePill: document.getElementById("lead-mode-pill"),
+  toggleLyricsVisibilityBtn: document.getElementById("toggle-lyrics-visibility-btn"),
   toggleLyricsEditorBtn: document.getElementById("toggle-lyrics-editor-btn"),
   showBeatsCheckbox: document.getElementById("show-beats-checkbox"),
+  leadRepeatItems: document.getElementById("lead-repeat-items"),
+  leadAddSectionBtn: document.getElementById("lead-add-section-btn"),
+  leadResetRepeatsBtn: document.getElementById("lead-reset-repeats-btn"),
+  leadAddSectionForm: document.getElementById("lead-add-section-form"),
+  leadSectionPreset: document.getElementById("lead-section-preset"),
+  leadSectionName: document.getElementById("lead-section-name"),
+  leadSectionRepeat: document.getElementById("lead-section-repeat"),
+  leadCancelAddBtn: document.getElementById("lead-cancel-add-btn"),
   chordproSplitLayout: document.getElementById("chordpro-split-layout"),
   chordproEditorPanel: document.getElementById("chordpro-editor-panel"),
   quickChordStamps: document.getElementById("quick-chord-stamps"),
@@ -769,6 +782,7 @@ function saveCustomSections() {
   if (!state.session) return;
   state.hasCustomEdits = true;
   els.resetEditsBtn.hidden = false;
+  if (els.leadResetRepeatsBtn) els.leadResetRepeatsBtn.hidden = false;
   try {
     localStorage.setItem(
       getCustomSectionsStorageKey(),
@@ -795,6 +809,42 @@ function restoreCustomSections() {
     // Ignore malformed saved state
   }
   els.resetEditsBtn.hidden = !state.hasCustomEdits;
+  if (els.leadResetRepeatsBtn) els.leadResetRepeatsBtn.hidden = !state.hasCustomEdits;
+}
+
+/** Map a source-key chord to its reharmonized voicing using section bars or tasteful keyboard rules. */
+function getReharmonizedSourceChord(baseChord, session = state.session) {
+  if (!baseChord || baseChord === "N.C.") return baseChord;
+  const sections = session?.arrangement?.sections || [];
+  for (const sec of sections) {
+    for (const bar of sec.bars || []) {
+      if (bar.chord === baseChord && bar.reharm_chord && bar.reharm_chord !== baseChord) {
+        return bar.reharm_chord;
+      }
+    }
+  }
+  if (baseChord.includes("/")) return baseChord;
+  if (/(maj7|maj9|add9|sus|dim|7|9|11|13)/.test(baseChord)) return baseChord;
+  if (baseChord.endsWith("m")) return `${baseChord}7`;
+  return `${baseChord}add9`;
+}
+
+function setChordMode(mode) {
+  state.chordMode = mode === "reharm" ? "reharm" : "original";
+  const isReharm = state.chordMode === "reharm";
+  els.modeOriginalBtn?.classList.toggle("is-active", !isReharm);
+  els.modeReharmBtn?.classList.toggle("is-active", isReharm);
+  els.leadModeOriginalBtn?.classList.toggle("is-active", !isReharm);
+  els.leadModeReharmBtn?.classList.toggle("is-active", isReharm);
+  if (els.leadModePill) {
+    els.leadModePill.textContent = isReharm ? "Reharmonisasi" : "Asli";
+    els.leadModePill.className = isReharm
+      ? "status-pill status-positive"
+      : "status-pill status-neutral";
+  }
+  renderChordGrid();
+  renderQuickChordStamps();
+  renderChordProPreview();
 }
 
 /* ---------- Hydrate Not Angka Keypad Buttons with Crisp SVG Slashes ---------- */
@@ -1302,6 +1352,15 @@ function loadSession(sessionData, options = {}) {
 
   els.modeOriginalBtn.classList.toggle("is-active", state.chordMode === "original");
   els.modeReharmBtn.classList.toggle("is-active", state.chordMode === "reharm");
+  els.leadModeOriginalBtn?.classList.toggle("is-active", state.chordMode === "original");
+  els.leadModeReharmBtn?.classList.toggle("is-active", state.chordMode === "reharm");
+  if (els.leadModePill) {
+    els.leadModePill.textContent = state.chordMode === "reharm" ? "Reharmonisasi" : "Asli";
+    els.leadModePill.className =
+      state.chordMode === "reharm"
+        ? "status-pill status-positive"
+        : "status-pill status-neutral";
+  }
 
   updateSongHeaderBlock();
 
@@ -1506,12 +1565,51 @@ function renderTransposedViews() {
   els.chordproKeyBadge.textContent = `Do = ${activeKey} (${sign}${state.semitones} st)`;
 
   renderSongRoadmap();
+  renderLeadRepeatCustomizer();
   renderSectionJumpNav();
   renderChordGrid();
   renderQuickChordStamps();
   renderArrangementSuggestions();
   renderRawTimelineTable();
   renderChordProPreview();
+}
+
+function renderLeadRepeatCustomizer() {
+  if (!els.leadRepeatItems || !state.session) return;
+  const sections = state.session.arrangement?.sections || [];
+  els.leadRepeatItems.innerHTML = "";
+
+  sections.forEach((sec, sIdx) => {
+    if (sIdx > 0) {
+      const arrow = document.createElement("span");
+      arrow.className = "roadmap-arrow";
+      arrow.textContent = "→";
+      els.leadRepeatItems.appendChild(arrow);
+    }
+
+    const card = document.createElement("div");
+    card.className = "lead-repeat-card";
+    card.innerHTML = `
+      <span class="lead-repeat-name">${escapeHtml(sec.name)}</span>
+      <div class="repeat-stepper" title="Atur jumlah pengulangan ${escapeHtml(sec.name)}">
+        <button type="button" class="repeat-btn" data-delta="-1" aria-label="Kurangi pengulangan ${escapeHtml(sec.name)}">-</button>
+        <span class="repeat-count-val">${sec.repeat || 1}x</span>
+        <button type="button" class="repeat-btn" data-delta="1" aria-label="Tambah pengulangan ${escapeHtml(sec.name)}">+</button>
+      </div>
+      ${sections.length > 1 ? `<button type="button" class="lead-repeat-remove" title="Hapus bagian ${escapeHtml(sec.name)}" aria-label="Hapus ${escapeHtml(sec.name)}">×</button>` : ""}
+    `;
+
+    card.querySelectorAll(".repeat-btn").forEach((rBtn) => {
+      rBtn.addEventListener("click", () => {
+        updateSectionRepeat(sIdx, Number(rBtn.dataset.delta));
+      });
+    });
+    card.querySelector(".lead-repeat-remove")?.addEventListener("click", () => {
+      deleteSection(sIdx);
+    });
+
+    els.leadRepeatItems.appendChild(card);
+  });
 }
 
 function renderQuickChordStamps() {
@@ -2086,20 +2184,78 @@ function saveLocalChordPro() {
   }
 }
 
-function renderChordProHtmlString(rawText, semitones, targetKey) {
+function findSectionRepeatByHeading(headingText, session = state.session) {
+  const cleanName = String(headingText || "")
+    .replace(/\s*\(\d+\s*x\)\s*$/i, "")
+    .trim();
+  const sections = session?.arrangement?.sections || [];
+  const match = sections.find(
+    (s) => String(s.name || "").trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  return {
+    title: cleanName || headingText,
+    repeat: match ? Number(match.repeat) || 1 : null,
+  };
+}
+
+function renderChordProHtmlString(
+  rawText,
+  semitones,
+  targetKey,
+  options = {}
+) {
   if (!rawText || !rawText.trim()) return "";
-  const lines = parseChordProLines(rawText, semitones, { targetKey });
+  const showLyrics = options.showLyrics !== undefined ? options.showLyrics : state.showLyrics;
+  const chordMode = options.chordMode || state.chordMode;
+  const sessionRef = options.session || state.session;
+  const isReharm = chordMode === "reharm";
+
+  const lines = parseChordProLines(rawText, 0, { targetKey });
   return lines
     .map((line) => {
       if (line.type === "empty") return `<div class="cp-empty-line"></div>`;
       if (line.type === "section" || line.type === "directive") {
-        return `<div class="cp-section-heading">${escapeHtml(line.text)}</div>`;
+        const info = findSectionRepeatByHeading(line.text, sessionRef);
+        const repBadge = info.repeat
+          ? `<span class="cp-section-repeat-pill">${info.repeat}x</span>`
+          : "";
+        return `<div class="cp-section-heading-row"><span class="cp-section-title-text">${escapeHtml(info.title)}</span>${repBadge}</div>`;
       }
       if (line.type === "notangka") {
         return `<div class="cp-notangka-row"><span class="na-line">${renderNotAngkaHtml(line.text)}</span></div>`;
       }
+
+      if (!showLyrics) {
+        const chordOnlySlots = (line.segments || [])
+          .filter((seg) => seg.chord)
+          .map((seg) => {
+            const origTx = transposeChord(seg.chord, semitones, { targetKey });
+            const chosenSrc = isReharm
+              ? getReharmonizedSourceChord(seg.chord, sessionRef)
+              : seg.chord;
+            const finalTx = transposeChord(chosenSrc, semitones, { targetKey });
+            const changed = isReharm && finalTx !== origTx;
+            return `<span class="cp-chord-only-slot${changed ? " is-reharm" : ""}">${escapeHtml(finalTx)}</span>`;
+          });
+        if (!chordOnlySlots.length) return "";
+        const sep = state.showBeatBars ? `<span class="cp-beat-bar">|</span>` : "";
+        return `<div class="cp-line is-lyrics-off">${sep}${chordOnlySlots.join(sep)}${sep}</div>`;
+      }
+
       const pairs = (line.segments || [])
         .map((seg) => {
+          let chordHtml = " ";
+          let reharmChanged = false;
+          if (seg.chord) {
+            const origTx = transposeChord(seg.chord, semitones, { targetKey });
+            const chosenSrc = isReharm
+              ? getReharmonizedSourceChord(seg.chord, sessionRef)
+              : seg.chord;
+            const finalTx = transposeChord(chosenSrc, semitones, { targetKey });
+            chordHtml = escapeHtml(finalTx);
+            reharmChanged = isReharm && finalTx !== origTx;
+          }
+
           let lyricHtml = escapeHtml(seg.lyric || " ");
           if (state.showBeatBars) {
             lyricHtml = lyricHtml.replaceAll("|", `<span class="cp-beat-bar">|</span>`);
@@ -2108,7 +2264,7 @@ function renderChordProHtmlString(rawText, semitones, targetKey) {
           }
           return `
           <span class="cp-pair">
-            <span class="cp-chord-pill">${escapeHtml(seg.chord || " ")}</span>
+            <span class="cp-chord-pill${reharmChanged ? " is-reharm-diff" : ""}">${chordHtml}</span>
             <span class="cp-lyric">${lyricHtml}</span>
           </span>`;
         })
@@ -2265,7 +2421,11 @@ function buildSongSheetHtml({
       </div>`
     : "";
 
-  const renderedLyrics = renderChordProHtmlString(chordProText || "", semitones, activeKey);
+  const renderedLyrics = renderChordProHtmlString(chordProText || "", semitones, activeKey, {
+    showLyrics: state.showLyrics,
+    chordMode,
+    session,
+  });
   const chordProHtml = renderedLyrics
     ? `<div class="print-section">
         <h2>Lirik, Chord &amp; Not Angka (Do = ${escapeHtml(activeKey)})</h2>
@@ -2695,11 +2855,72 @@ function wireEvents() {
 
   [els.modeOriginalBtn, els.modeReharmBtn].forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.chordMode = btn.dataset.mode;
-      els.modeOriginalBtn.classList.toggle("is-active", state.chordMode === "original");
-      els.modeReharmBtn.classList.toggle("is-active", state.chordMode === "reharm");
-      renderChordGrid();
+      setChordMode(btn.dataset.mode);
     });
+  });
+
+  [els.leadModeOriginalBtn, els.leadModeReharmBtn].forEach((btn) => {
+    btn?.addEventListener("click", () => {
+      setChordMode(btn.dataset.chordMode);
+    });
+  });
+
+  els.toggleLyricsVisibilityBtn?.addEventListener("click", () => {
+    state.showLyrics = !state.showLyrics;
+    els.toggleLyricsVisibilityBtn.setAttribute("aria-pressed", String(state.showLyrics));
+    els.toggleLyricsVisibilityBtn.classList.toggle("is-active-toggle", state.showLyrics);
+    els.toggleLyricsVisibilityBtn.textContent = state.showLyrics ? "Lirik: ON" : "Lirik: OFF";
+    renderChordProPreview();
+  });
+
+  els.leadAddSectionBtn?.addEventListener("click", () => {
+    els.leadAddSectionForm.hidden = !els.leadAddSectionForm.hidden;
+    if (!els.leadAddSectionForm.hidden) {
+      els.leadSectionName.value = "";
+      els.leadSectionName.focus();
+    }
+  });
+
+  els.leadCancelAddBtn?.addEventListener("click", () => {
+    els.leadAddSectionForm.hidden = true;
+  });
+
+  els.leadAddSectionForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!state.session) return;
+    const preset = els.leadSectionPreset.value || "Chorus";
+    const customName = els.leadSectionName.value.trim();
+    const repeat = Math.max(1, Math.min(8, Number(els.leadSectionRepeat.value) || 1));
+    const sections = state.session.arrangement.sections;
+    const lastSec = sections[sections.length - 1];
+    const startSec = lastSec ? lastSec.end_sec : 0;
+    const baseRoot = getSourceKey().split(" ")[0] || "C";
+    const name = customName || preset;
+
+    sections.push({
+      name,
+      repeat,
+      start_sec: round2(startSec),
+      end_sec: round2(startSec + 12.8),
+      bars: [
+        { start_sec: round2(startSec), end_sec: round2(startSec + 3.2), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "", lyric: "" },
+        { start_sec: round2(startSec + 3.2), end_sec: round2(startSec + 6.4), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "", lyric: "" },
+        { start_sec: round2(startSec + 6.4), end_sec: round2(startSec + 9.6), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "", lyric: "" },
+        { start_sec: round2(startSec + 9.6), end_sec: round2(startSec + 12.8), chord: baseRoot, reharm_chord: `${baseRoot}add9`, note: "", not_angka: "", lyric: "" },
+      ],
+    });
+    saveCustomSections();
+    els.leadAddSectionForm.hidden = true;
+    const existingText = (els.chordproTextarea.value || "").trim();
+    const appended = `{c: ${name} (${repeat}x)}\n| [${baseRoot}]ketik lirik bar 1 | [${baseRoot}]ketik lirik bar 2 | [${baseRoot}]ketik lirik bar 3 | [${baseRoot}]ketik lirik bar 4 |`;
+    els.chordproTextarea.value = existingText ? `${existingText}\n\n${appended}` : appended;
+    saveLocalChordPro();
+    renderTransposedViews();
+    showToast(`Bagian "${name}" (${repeat}x) ditambahkan.`);
+  });
+
+  els.leadResetRepeatsBtn?.addEventListener("click", () => {
+    els.resetEditsBtn.click();
   });
 
   els.toggleEditModeBtn.addEventListener("click", () => {
@@ -2756,6 +2977,7 @@ function wireEvents() {
     state.session.arrangement.sections = deepClone(state.originalSectionsSnapshot);
     state.hasCustomEdits = false;
     els.resetEditsBtn.hidden = true;
+    if (els.leadResetRepeatsBtn) els.leadResetRepeatsBtn.hidden = true;
     try {
       localStorage.removeItem(getCustomSectionsStorageKey());
     } catch {

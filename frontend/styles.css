@@ -1638,14 +1638,151 @@ body {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
-.lyrics-lead-left {
+.lyrics-lead-left,
+.lyrics-lead-right {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* Inline Section Repeat Customizer right on main Lead Sheet */
+.lead-repeat-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+}
+
+.lead-repeat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lead-repeat-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lead-repeat-items {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lead-repeat-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.lead-repeat-name {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.lead-repeat-remove {
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 12px;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.lead-repeat-remove:hover {
+  color: var(--negative);
+}
+
+.add-section-form-inline {
+  margin-bottom: 0;
+  background: var(--surface);
+}
+
+.chordpro-preview-stage {
+  background: var(--surface);
+  border-color: var(--border);
+  padding: 18px 20px;
+  gap: 10px;
+}
+
+.cp-section-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cp-section-heading-row:first-child {
+  margin-top: 0;
+}
+
+.cp-section-title-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cp-section-repeat-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-chip);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cp-line.is-lyrics-off {
+  padding: 4px 0;
+  gap: 4px;
+}
+
+.cp-chord-only-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--raised);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cp-chord-only-slot.is-reharm {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cp-chord-pill.is-reharm-diff {
+  background: var(--accent-soft);
+  border-radius: 3px;
+  padding: 0 4px;
+  margin-right: 4px;
 }
 
 .chord-stamp-bar {

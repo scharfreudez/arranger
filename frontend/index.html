@@ -282,36 +282,109 @@
             </button>
           </div>
 
-          <!-- TAB 1 (DEFAULT): Beat-Aligned Chord-over-Lyrics & Not Angka Lead Sheet (100% Local) -->
+          <!-- TAB 1 (DEFAULT): Full-Width Beat-Aligned Chord-over-Lyrics & Not Angka Lead Sheet -->
           <div class="tab-panel is-active" id="tab-panel-lyrics" role="tabpanel" aria-labelledby="tab-btn-lyrics">
             <div class="lyrics-lead-toolbar">
               <div class="lyrics-lead-left">
-                <button type="button" id="toggle-lyrics-editor-btn" class="btn btn-primary btn-sm" aria-pressed="true">
-                  Sembunyikan Editor
+                <div class="segmented-control" role="group" aria-label="Variasi Chord (Asli atau Reharmonisasi)">
+                  <button type="button" class="seg-btn is-active" id="lead-mode-original-btn" data-chord-mode="original">
+                    Versi Asli
+                  </button>
+                  <button type="button" class="seg-btn" id="lead-mode-reharm-btn" data-chord-mode="reharm">
+                    Reharmonisasi
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  id="toggle-lyrics-visibility-btn"
+                  class="btn btn-secondary btn-sm is-active-toggle"
+                  aria-pressed="true"
+                  title="Tampilkan atau sembunyikan teks lirik"
+                >
+                  Lirik: ON
                 </button>
-                <button type="button" id="seed-chordpro-btn" class="btn btn-secondary btn-sm">
-                  Sinkronkan dari Chord Grid
-                </button>
+
                 <label class="voicing-notes-toggle">
                   <input type="checkbox" id="show-beats-checkbox" checked />
-                  <span>Garis ketukan (|)</span>
+                  <span>Ketukan (|)</span>
                 </label>
               </div>
-              <span class="mono num panel-meta" id="local-save-status">100% Lokal (tanpa kirim lirik ke AI)</span>
+
+              <div class="lyrics-lead-right">
+                <button type="button" id="toggle-lyrics-editor-btn" class="btn btn-secondary btn-sm" aria-pressed="false">
+                  Edit Lirik &amp; Not Angka
+                </button>
+                <button type="button" id="seed-chordpro-btn" class="btn btn-text btn-sm">
+                  Sinkron Grid
+                </button>
+              </div>
             </div>
 
-            <div class="chordpro-split" id="chordpro-split-layout">
+            <!-- Interactive Section Repeat Customizer right on the main Lead Sheet -->
+            <div id="lead-repeat-bar" class="lead-repeat-bar">
+              <div class="lead-repeat-head">
+                <span class="roadmap-label">Atur Pengulangan Bagian</span>
+                <div class="lead-repeat-head-actions">
+                  <button type="button" id="lead-add-section-btn" class="btn btn-secondary btn-sm">+ Tambah Bagian</button>
+                  <button type="button" id="lead-reset-repeats-btn" class="btn btn-text btn-sm" hidden>Reset</button>
+                </div>
+              </div>
+              <div id="lead-repeat-items" class="lead-repeat-items"></div>
+              <form id="lead-add-section-form" class="add-section-form add-section-form-inline" hidden>
+                <label class="sr-only" for="lead-section-preset">Jenis bagian</label>
+                <select id="lead-section-preset" class="key-select">
+                  <option value="Intro">Intro</option>
+                  <option value="Verse">Verse</option>
+                  <option value="Pre-Chorus">Pre-Chorus</option>
+                  <option value="Chorus" selected>Chorus</option>
+                  <option value="Interlude">Interlude</option>
+                  <option value="Bridge">Bridge</option>
+                  <option value="Instrumental">Instrumental</option>
+                  <option value="Modulasi">Modulasi</option>
+                  <option value="Outro">Outro</option>
+                </select>
+                <label class="sr-only" for="lead-section-name">Nama bagian khusus</label>
+                <input
+                  type="text"
+                  id="lead-section-name"
+                  class="url-input"
+                  placeholder="Nama khusus (opsional, mis. Chorus Akhir)"
+                />
+                <label class="repeat-inline-label" for="lead-section-repeat">
+                  <span>Ulang</span>
+                  <select id="lead-section-repeat" class="key-select repeat-select">
+                    <option value="1">1x</option>
+                    <option value="2" selected>2x</option>
+                    <option value="3">3x</option>
+                    <option value="4">4x</option>
+                    <option value="6">6x</option>
+                    <option value="8">8x</option>
+                  </select>
+                </label>
+                <button type="submit" class="btn btn-primary btn-sm">Tambah</button>
+                <button type="button" id="lead-cancel-add-btn" class="btn btn-text btn-sm">Batal</button>
+              </form>
+            </div>
+
+            <div class="chordpro-split is-reader-only" id="chordpro-split-layout">
               <div class="panel chordpro-preview-panel">
                 <div class="panel-header">
                   <h2 class="panel-title">Lembar Lagu — Chord di Atas Lirik &amp; Not Angka</h2>
-                  <span class="panel-meta mono num" id="chordpro-key-badge">Do = G major (0 st)</span>
+                  <div class="player-header-right">
+                    <span class="panel-meta mono num" id="chordpro-key-badge">Do = G major (0 st)</span>
+                    <span class="status-pill status-neutral" id="lead-mode-pill">Asli</span>
+                  </div>
                 </div>
-                <div id="chordpro-preview" class="chordpro-preview">
+                <div id="chordpro-preview" class="chordpro-preview chordpro-preview-stage">
                   <p class="empty-copy">Ketik atau tempel lirik di editor untuk menampilkan chord tepat di atas ketukan lirik.</p>
+                </div>
+                <div class="editor-footer">
+                  <span class="editor-hint" id="local-save-status">100% Lokal (lirik tidak pernah dikirim ke AI)</span>
                 </div>
               </div>
 
-              <div class="panel chordpro-editor-panel" id="chordpro-editor-panel">
+              <div class="panel chordpro-editor-panel" id="chordpro-editor-panel" hidden>
                 <div class="panel-header">
                   <h2 class="panel-title">Editor Lirik, Ketukan Chord &amp; Not Angka</h2>
                   <button type="button" id="clear-chordpro-btn" class="btn btn-text btn-sm">Bersihkan</button>
