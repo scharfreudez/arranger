@@ -8,6 +8,16 @@ import {
   parseChordProLines,
 } from "./transposer.js";
 import { renderNotAngkaHtml, normalizeNotAngkaText } from "./notangka.js";
+import {
+  loadSavedLibrary,
+  persistSavedLibrary,
+  upsertSavedEntry,
+  deleteSavedEntry,
+  filterSavedEntries,
+  mergeImportedBackup,
+  formatIndonesianDate,
+  generateEntryId,
+} from "./library.js";
 
 // Only attempt local FastAPI backend when running on loopback (127.0.0.1 / localhost)
 const IS_LOCALHOST =
@@ -47,6 +57,8 @@ Tugasmu:
 const state = {
   backendOnline: false,
   session: null,
+  savedLibrary: [],
+  activeSavedEntry: null, // { id, eventName, eventDate, setlistNote }
   originalSectionsSnapshot: null,
   semitones: 0,
   targetKeyOverride: null,
@@ -73,6 +85,7 @@ const els = {
   useCacheCheckbox: document.getElementById("use-cache-checkbox"),
   analyzeBtn: document.getElementById("analyze-btn"),
   loadSampleBtn: document.getElementById("load-sample-btn"),
+  openSaveDialogBtn: document.getElementById("open-save-dialog-btn"),
   copySheetBtn: document.getElementById("copy-sheet-btn"),
   printSheetBtn: document.getElementById("print-sheet-btn"),
   noticesStack: document.getElementById("notices-stack"),
@@ -151,6 +164,26 @@ const els = {
   editBarNote: document.getElementById("edit-bar-note"),
   deleteBarBtn: document.getElementById("delete-bar-btn"),
   cancelBarDialogBtn: document.getElementById("cancel-bar-dialog-btn"),
+  savedTabCount: document.getElementById("saved-tab-count"),
+  savedSearchInput: document.getElementById("saved-search-input"),
+  savedEventFilter: document.getElementById("saved-event-filter"),
+  savedTabNewBtn: document.getElementById("saved-tab-new-btn"),
+  exportLibraryBtn: document.getElementById("export-library-btn"),
+  importLibraryBtn: document.getElementById("import-library-btn"),
+  importLibraryFile: document.getElementById("import-library-file"),
+  savedCountMeta: document.getElementById("saved-count-meta"),
+  savedLibraryList: document.getElementById("saved-library-list"),
+  saveEventDialog: document.getElementById("save-event-dialog"),
+  saveEventForm: document.getElementById("save-event-form"),
+  saveEventKeyMeta: document.getElementById("save-event-key-meta"),
+  saveEventName: document.getElementById("save-event-name"),
+  savedEventSuggestions: document.getElementById("saved-event-suggestions"),
+  saveEventDate: document.getElementById("save-event-date"),
+  saveSongTitle: document.getElementById("save-song-title"),
+  saveSetlistNote: document.getElementById("save-setlist-note"),
+  saveAsCopyRow: document.getElementById("save-as-copy-row"),
+  saveAsCopyCheckbox: document.getElementById("save-as-copy-checkbox"),
+  cancelSaveDialogBtn: document.getElementById("cancel-save-dialog-btn"),
   printSheet: document.getElementById("print-sheet"),
   toast: document.getElementById("toast"),
 };
@@ -1109,12 +1142,14 @@ function populateTargetKeySelect() {
 
 /* ---------- Session Rendering ---------- */
 
-function loadSession(sessionData) {
+function loadSession(sessionData, options = {}) {
   sessionData.arrangement.sections = ensureSectionDefaults(sessionData.arrangement?.sections);
   state.session = sessionData;
   state.originalSectionsSnapshot = deepClone(sessionData.arrangement.sections);
-  state.semitones = 0;
-  state.targetKeyOverride = null;
+  state.activeSavedEntry = options.savedMeta || null;
+  state.semitones = Number(options.semitones) || 0;
+  state.targetKeyOverride = options.targetKeyOverride || null;
+  state.chordMode = options.chordMode === "reharm" ? "reharm" : "original";
   state.activeBarKey = null;
   state.activeSectionIndex = -1;
 
@@ -1124,18 +1159,14 @@ function loadSession(sessionData) {
   els.transposeUpBtn.disabled = false;
   els.transposeResetBtn.disabled = false;
   els.targetKeySelect.disabled = false;
+  els.openSaveDialogBtn.disabled = false;
   els.copySheetBtn.disabled = false;
   els.printSheetBtn.disabled = false;
 
-  els.songTitle.textContent = video.title || video.video_id;
-  const subParts = [];
-  if (video.channel) subParts.push(video.channel);
-  if (video.duration) subParts.push(formatTime(video.duration));
-  subParts.push(`Detektor: ${analysis.detector_backend}`);
-  if (state.backendOnline) {
-    subParts.push(video.cached_audio ? "Audio: cache lokal" : "Audio: baru diekstrak");
-  }
-  els.songSubline.textContent = subParts.join(" · ");
+  els.modeOriginalBtn.classList.toggle("is-active", state.chordMode === "original");
+  els.modeReharmBtn.classList.toggle("is-active", state.chordMode === "reharm");
+
+  updateSongHeaderBlock();
 
   const noticeList = warnings.map((w) => ({ text: w }));
   if (arrangement?.ai_notice) {
@@ -1150,14 +1181,49 @@ function loadSession(sessionData) {
       arrangement?.free_chat_prompt || buildFreeChatPromptLocal(analysis);
   }
 
-  restoreSavedChatArrangement();
-  restoreCustomSections();
+  if (!options.skipLocalRestore) {
+    restoreSavedChatArrangement();
+    restoreCustomSections();
+  } else {
+    state.hasCustomEdits = false;
+    els.resetEditsBtn.hidden = true;
+  }
 
   mountYouTubePlayer(video.video_id);
   els.playerTimeReadout.textContent = `00:00 / ${formatTime(video.duration)}`;
 
-  loadLocalChordPro();
+  if (typeof options.chordProText === "string") {
+    els.chordproTextarea.value = options.chordProText;
+    els.localSaveStatus.textContent = "Dimuat dari setlist tersimpan";
+    renderChordProPreview();
+  } else {
+    loadLocalChordPro();
+  }
   renderTransposedViews();
+}
+
+function updateSongHeaderBlock() {
+  if (!state.session) return;
+  const { video, analysis } = state.session;
+  els.songTitle.textContent = video.title || video.video_id;
+  const subParts = [];
+  if (state.activeSavedEntry) {
+    subParts.push(`Acara: ${state.activeSavedEntry.eventName}`);
+    if (state.activeSavedEntry.eventDate) {
+      subParts.push(formatIndonesianDate(state.activeSavedEntry.eventDate));
+    }
+    if (state.activeSavedEntry.setlistNote) {
+      subParts.push(state.activeSavedEntry.setlistNote);
+    }
+  } else {
+    if (video.channel) subParts.push(video.channel);
+    if (video.duration) subParts.push(formatTime(video.duration));
+  }
+  subParts.push(`Detektor: ${analysis.detector_backend}`);
+  if (state.backendOnline && !state.activeSavedEntry) {
+    subParts.push(video.cached_audio ? "Audio: cache lokal" : "Audio: baru diekstrak");
+  }
+  els.songSubline.textContent = subParts.join(" · ");
 }
 
 function updateArrangementHeaderMeta() {
@@ -1889,6 +1955,11 @@ function buildPlainTextSheet() {
 
   const lines = [
     `${video.title || video.video_id}`,
+    ...(state.activeSavedEntry
+      ? [
+          `Acara: ${state.activeSavedEntry.eventName} | Tanggal: ${formatIndonesianDate(state.activeSavedEntry.eventDate)}${state.activeSavedEntry.setlistNote ? ` | Catatan: ${state.activeSavedEntry.setlistNote}` : ""}`,
+        ]
+      : []),
     `Do = ${activeKey} (Asli: ${getSourceKey()}, Shift: ${state.semitones >= 0 ? "+" : ""}${state.semitones} st) | Tempo: ${Math.round(analysis.bpm)} BPM | Birama: ${analysis.time_signature} | Versi: ${modeLabel}`,
     `Urutan Lagu: ${roadmap}`,
     "=".repeat(72),
@@ -1993,9 +2064,14 @@ function buildPrintSheet() {
       </div>`
     : "";
 
+  const eventMetaHtml = state.activeSavedEntry
+    ? `<div class="print-meta">Acara: ${escapeHtml(state.activeSavedEntry.eventName)} · ${escapeHtml(formatIndonesianDate(state.activeSavedEntry.eventDate))}${state.activeSavedEntry.setlistNote ? ` · ${escapeHtml(state.activeSavedEntry.setlistNote)}` : ""}</div>`
+    : "";
+
   els.printSheet.innerHTML = `
     <div class="print-header">
       <h1 class="print-title">${escapeHtml(video.title || video.video_id)}</h1>
+      ${eventMetaHtml}
       <div class="print-meta">
         Do = ${escapeHtml(activeKey)} (Asli: ${escapeHtml(getSourceKey())}) ·
         Tempo: ${Math.round(analysis.bpm)} BPM ·
@@ -2008,6 +2084,260 @@ function buildPrintSheet() {
     ${chordProHtml}
     ${tipsHtml}
   `;
+}
+
+/* ---------- Saved Event & Setlist Library ---------- */
+
+function todayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function refreshSavedLibraryState() {
+  state.savedLibrary = loadSavedLibrary();
+  renderSavedLibraryUI();
+}
+
+function populateSavedEventFilters() {
+  const uniqueEvents = Array.from(
+    new Set(state.savedLibrary.map((e) => e.eventName).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const prevSelected = els.savedEventFilter.value;
+  els.savedEventFilter.innerHTML = `<option value="">Semua Acara</option>`;
+  els.savedEventSuggestions.innerHTML = "";
+
+  for (const name of uniqueEvents) {
+    const opt = document.createElement("option");
+    opt.value = name;
+    opt.textContent = name;
+    if (name === prevSelected) opt.selected = true;
+    els.savedEventFilter.appendChild(opt);
+
+    const dOpt = document.createElement("option");
+    dOpt.value = name;
+    els.savedEventSuggestions.appendChild(dOpt);
+  }
+}
+
+function renderSavedLibraryUI() {
+  const total = state.savedLibrary.length;
+  els.savedTabCount.textContent = String(total);
+  populateSavedEventFilters();
+
+  const filtered = filterSavedEntries(state.savedLibrary, {
+    query: els.savedSearchInput?.value || "",
+    eventName: els.savedEventFilter?.value || "",
+  });
+
+  els.savedCountMeta.textContent =
+    filtered.length === total
+      ? `${total} tersimpan`
+      : `${filtered.length} dari ${total} tersimpan`;
+
+  if (!filtered.length) {
+    els.savedLibraryList.innerHTML =
+      total === 0
+        ? `<p class="empty-copy">Belum ada aransemen tersimpan. Klik tombol <strong>Simpan</strong> di kanan atas untuk menyimpan lagu beserta nama acara dan tanggal.</p>`
+        : `<p class="empty-copy">Tidak ada entri yang cocok dengan filter pencarian.</p>`;
+    return;
+  }
+
+  els.savedLibraryList.innerHTML = "";
+  for (const entry of filtered) {
+    const sections = entry.session?.arrangement?.sections || [];
+    const roadmap = sections.map((s) => `${s.name} ${s.repeat || 1}x`).join(" → ");
+    const bpm = Math.round(Number(entry.session?.analysis?.bpm) || 0);
+
+    const row = document.createElement("div");
+    row.className = "saved-row";
+    row.innerHTML = `
+      <div class="saved-row-main">
+        <div class="saved-row-top">
+          <span class="saved-event-badge">${escapeHtml(entry.eventName)}</span>
+          <span class="saved-date-text mono num">${escapeHtml(formatIndonesianDate(entry.eventDate))}</span>
+          <span class="status-pill status-neutral mono">Do = ${escapeHtml(entry.activeKey)}</span>
+          ${bpm ? `<span class="saved-date-text mono num">${bpm} BPM</span>` : ""}
+        </div>
+        <h3 class="saved-song-title">${escapeHtml(entry.songTitle)}</h3>
+        <div class="saved-meta-line">
+          ${entry.setlistNote ? `<strong>${escapeHtml(entry.setlistNote)}</strong> · ` : ""}
+          ${roadmap ? escapeHtml(roadmap) : "Belum ada bagian lagu"}
+        </div>
+      </div>
+      <div class="saved-row-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-action="open">Buka</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="copy">Salin ke Acara Lain</button>
+        <button type="button" class="btn btn-danger-text btn-sm" data-action="delete">Hapus</button>
+      </div>
+    `;
+
+    row.querySelector('[data-action="open"]').addEventListener("click", () => {
+      openSavedEntry(entry);
+    });
+    row.querySelector('[data-action="copy"]').addEventListener("click", () => {
+      openSavedEntry(entry);
+      openSaveEventDialog(true);
+    });
+    row.querySelector('[data-action="delete"]').addEventListener("click", () => {
+      state.savedLibrary = deleteSavedEntry(state.savedLibrary, entry.id);
+      persistSavedLibrary(state.savedLibrary);
+      if (state.activeSavedEntry?.id === entry.id) {
+        state.activeSavedEntry = null;
+        updateSongHeaderBlock();
+      }
+      renderSavedLibraryUI();
+      showToast(`"${entry.songTitle}" dihapus dari daftar tersimpan.`);
+    });
+
+    els.savedLibraryList.appendChild(row);
+  }
+}
+
+function openSavedEntry(entry) {
+  if (!entry || !entry.session) {
+    showToast("Data lagu pada entri ini kosong.");
+    return;
+  }
+  const clonedSession = deepClone(entry.session);
+  clonedSession.video.title = entry.songTitle || clonedSession.video.title;
+  loadSession(clonedSession, {
+    savedMeta: {
+      id: entry.id,
+      eventName: entry.eventName,
+      eventDate: entry.eventDate,
+      setlistNote: entry.setlistNote,
+    },
+    semitones: entry.semitones,
+    targetKeyOverride: entry.targetKeyOverride,
+    chordMode: entry.chordMode,
+    chordProText: entry.chordProText,
+    skipLocalRestore: true,
+  });
+  switchTab("chords");
+  showToast(`Dibuka: ${entry.songTitle} (${entry.eventName})`);
+}
+
+function openSaveEventDialog(forceCopy = false) {
+  if (!state.session) {
+    showToast("Muat lagu terlebih dahulu sebelum menyimpan.");
+    return;
+  }
+  els.saveEventKeyMeta.textContent = `Do = ${getActiveKey()} · ${Math.round(state.session.analysis?.bpm || 0)} BPM`;
+  els.saveEventName.value = state.activeSavedEntry?.eventName || "";
+  els.saveEventDate.value = state.activeSavedEntry?.eventDate || todayIsoDate();
+  els.saveSongTitle.value = state.session.video?.title || "";
+  els.saveSetlistNote.value = state.activeSavedEntry?.setlistNote || "";
+
+  const isUpdating = Boolean(state.activeSavedEntry);
+  els.saveAsCopyRow.hidden = !isUpdating;
+  els.saveAsCopyCheckbox.checked = forceCopy;
+
+  if (typeof els.saveEventDialog.showModal === "function") {
+    els.saveEventDialog.showModal();
+  } else {
+    els.saveEventDialog.setAttribute("open", "true");
+  }
+  els.saveEventName.focus();
+}
+
+function closeSaveEventDialog() {
+  if (typeof els.saveEventDialog.close === "function") {
+    els.saveEventDialog.close();
+  } else {
+    els.saveEventDialog.removeAttribute("open");
+  }
+}
+
+function handleSaveEventSubmit(e) {
+  e.preventDefault();
+  if (!state.session) return;
+
+  const eventName = els.saveEventName.value.trim();
+  const eventDate = els.saveEventDate.value.trim();
+  const songTitle = els.saveSongTitle.value.trim() || state.session.video?.title || "Tanpa Judul";
+  const setlistNote = els.saveSetlistNote.value.trim();
+  if (!eventName) return;
+
+  const saveAsNew = !state.activeSavedEntry || els.saveAsCopyCheckbox.checked;
+  const entryId = saveAsNew ? generateEntryId() : state.activeSavedEntry.id;
+
+  const snapshotSession = deepClone(state.session);
+  snapshotSession.video.title = songTitle;
+
+  const { entries, saved } = upsertSavedEntry(state.savedLibrary, {
+    id: entryId,
+    eventName,
+    eventDate,
+    setlistNote,
+    songTitle,
+    videoId: snapshotSession.video?.video_id || "",
+    activeKey: getActiveKey(),
+    semitones: state.semitones,
+    targetKeyOverride: state.targetKeyOverride,
+    chordMode: state.chordMode,
+    chordProText: els.chordproTextarea.value || "",
+    session: snapshotSession,
+  });
+
+  state.savedLibrary = entries;
+  persistSavedLibrary(entries);
+  state.session.video.title = songTitle;
+  state.activeSavedEntry = {
+    id: saved.id,
+    eventName: saved.eventName,
+    eventDate: saved.eventDate,
+    setlistNote: saved.setlistNote,
+  };
+
+  updateSongHeaderBlock();
+  renderSavedLibraryUI();
+  closeSaveEventDialog();
+  showToast(`Tersimpan untuk "${eventName}" (${formatIndonesianDate(eventDate)}).`);
+}
+
+function exportLibraryJsonFile() {
+  if (!state.savedLibrary.length) {
+    showToast("Belum ada data tersimpan untuk di-export.");
+    return;
+  }
+  const payload = {
+    app: "yt-chord-arranger",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries: state.savedLibrary,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `arranger-setlist-backup-${todayIsoDate()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`Backup ${state.savedLibrary.length} lagu berhasil diunduh.`);
+}
+
+async function handleImportLibraryFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const { entries, importedCount } = mergeImportedBackup(state.savedLibrary, text);
+    state.savedLibrary = entries;
+    persistSavedLibrary(entries);
+    renderSavedLibraryUI();
+    showToast(`${importedCount} aransemen berhasil diimpor.`);
+  } catch (err) {
+    showToast(`Gagal mengimpor backup: ${err.message}`);
+  } finally {
+    els.importLibraryFile.value = "";
+  }
 }
 
 /* ---------- Event Wiring ---------- */
@@ -2235,11 +2565,26 @@ function wireEvents() {
     buildPrintSheet();
     window.print();
   });
+
+  // Save Event & Date + Saved Setlist Library events
+  els.openSaveDialogBtn.addEventListener("click", () => openSaveEventDialog(false));
+  els.savedTabNewBtn?.addEventListener("click", () => openSaveEventDialog(false));
+  els.saveEventForm?.addEventListener("submit", handleSaveEventSubmit);
+  els.cancelSaveDialogBtn?.addEventListener("click", closeSaveEventDialog);
+  els.savedSearchInput?.addEventListener("input", renderSavedLibraryUI);
+  els.savedEventFilter?.addEventListener("change", renderSavedLibraryUI);
+  els.exportLibraryBtn?.addEventListener("click", exportLibraryJsonFile);
+  els.importLibraryBtn?.addEventListener("click", () => els.importLibraryFile?.click());
+  els.importLibraryFile?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleImportLibraryFile(file);
+  });
 }
 
 /* ---------- Bootstrap ---------- */
 
 hydrateNotAngkaKeypad();
+refreshSavedLibraryState();
 loadYouTubeIframeAPI();
 wireEvents();
 checkBackendHealth().then(() => {

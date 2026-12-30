@@ -29,8 +29,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run transposer & Not Angka unit tests
-        run: node --test tests/transposer.test.mjs tests/notangka.test.mjs
+      - name: Run transposer, Not Angka & library unit tests
+        run: node --test tests/transposer.test.mjs tests/notangka.test.mjs tests/library.test.mjs
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

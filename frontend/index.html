@@ -45,6 +45,7 @@
       </form>
 
       <div class="topbar-actions">
+        <button type="button" id="open-save-dialog-btn" class="btn btn-primary" disabled>Simpan</button>
         <button type="button" id="copy-sheet-btn" class="btn btn-secondary" disabled>Salin Sheet</button>
         <button type="button" id="print-sheet-btn" class="btn btn-secondary" disabled>Cetak / PDF</button>
       </div>
@@ -203,6 +204,16 @@
               id="tab-btn-lyrics"
             >
               Lirik, Chord &amp; Not Angka
+            </button>
+            <button
+              type="button"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              data-tab="saved"
+              id="tab-btn-saved"
+            >
+              Tersimpan (<span id="saved-tab-count">0</span>)
             </button>
             <button
               type="button"
@@ -425,7 +436,42 @@
             </div>
           </div>
 
-          <!-- TAB 3: Free Antigravity / Claude Chat Bridge (Zero API Cost, Zero Lyrics) -->
+          <!-- TAB 3: Saved Arrangements & Event Setlist Library (100% Local + JSON Backup) -->
+          <div class="tab-panel" id="tab-panel-saved" role="tabpanel" aria-labelledby="tab-btn-saved" hidden>
+            <div class="saved-toolbar">
+              <div class="saved-filters">
+                <label class="sr-only" for="saved-search-input">Cari acara atau lagu</label>
+                <input
+                  type="search"
+                  id="saved-search-input"
+                  class="url-input"
+                  placeholder="Cari nama acara, tanggal, atau judul lagu..."
+                />
+                <label class="sr-only" for="saved-event-filter">Filter acara</label>
+                <select id="saved-event-filter" class="key-select">
+                  <option value="">Semua Acara</option>
+                </select>
+              </div>
+              <div class="saved-actions">
+                <button type="button" id="saved-tab-new-btn" class="btn btn-primary btn-sm">Simpan Lagu Aktif</button>
+                <button type="button" id="export-library-btn" class="btn btn-secondary btn-sm">Export Backup</button>
+                <button type="button" id="import-library-btn" class="btn btn-secondary btn-sm">Import Backup</button>
+                <input type="file" id="import-library-file" accept=".json,application/json" hidden />
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">Daftar Aransemen &amp; Setlist Acara</h2>
+                <span class="panel-meta mono num" id="saved-count-meta">0 tersimpan</span>
+              </div>
+              <div id="saved-library-list" class="saved-library-list">
+                <p class="empty-copy">Belum ada aransemen tersimpan. Klik tombol <strong>Simpan</strong> di kanan atas untuk menyimpan lagu beserta nama acara dan tanggal.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: Free Antigravity / Claude Chat Bridge (Zero API Cost, Zero Lyrics) -->
           <div class="tab-panel" id="tab-panel-bridge" role="tabpanel" aria-labelledby="tab-btn-bridge" hidden>
             <div class="local-privacy-bar">
               <span><strong>100% Gratis Tanpa API Key Berbayar:</strong> Salin prompt harmonik murni (tanpa lirik) ke chat <strong>Antigravity</strong> atau <strong>Claude</strong> Anda, lalu tempel balasan JSON-nya di sisi kanan.</span>
@@ -506,6 +552,65 @@
       </div>
     </main>
   </div>
+
+  <!-- Native Save Event & Date Dialog -->
+  <dialog id="save-event-dialog" class="editor-dialog" aria-labelledby="save-event-title">
+    <form id="save-event-form" class="dialog-form" method="dialog">
+      <div class="dialog-header">
+        <h2 id="save-event-title" class="panel-title">Simpan Aransemen ke Acara</h2>
+        <span id="save-event-key-meta" class="panel-meta mono"></span>
+      </div>
+
+      <div class="dialog-fields">
+        <div class="field-row">
+          <div class="field-group">
+            <label for="save-event-name" class="field-label">Nama Acara</label>
+            <input
+              type="text"
+              id="save-event-name"
+              class="field-input"
+              list="saved-event-suggestions"
+              placeholder="mis. Ibadah Minggu Pagi, Wedding Budi"
+              required
+            />
+            <datalist id="saved-event-suggestions"></datalist>
+          </div>
+          <div class="field-group">
+            <label for="save-event-date" class="field-label">Tanggal Acara</label>
+            <input type="date" id="save-event-date" class="field-input mono" required />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="save-song-title" class="field-label">Judul Lagu</label>
+          <input type="text" id="save-song-title" class="field-input" placeholder="Judul lagu untuk setlist" required />
+        </div>
+
+        <div class="field-group">
+          <label for="save-setlist-note" class="field-label">Catatan Setlist / Peran (opsional)</label>
+          <input
+            type="text"
+            id="save-setlist-note"
+            class="field-input"
+            placeholder="mis. Lagu Pembuka · Medley 1 · WL: Sarah"
+          />
+        </div>
+
+        <label id="save-as-copy-row" class="voicing-notes-toggle" hidden>
+          <input type="checkbox" id="save-as-copy-checkbox" />
+          <span>Simpan sebagai entri baru (jangan timpa entri sebelumnya)</span>
+        </label>
+      </div>
+
+      <div class="dialog-actions">
+        <span class="editor-hint">Tersimpan di browser (bisa Export Backup JSON).</span>
+        <div class="dialog-actions-right">
+          <button type="button" id="cancel-save-dialog-btn" class="btn btn-secondary">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Native Bar & Chord Editor Dialog -->
   <dialog id="bar-editor-dialog" class="editor-dialog" aria-labelledby="bar-editor-title">
